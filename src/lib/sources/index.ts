@@ -109,7 +109,7 @@ export async function githubRising(topic: string): Promise<RawTrend[]> {
    Reddit now blocks anonymous requests, so this uses Reddit's free app-only OAuth
    (create a "script" app at https://www.reddit.com/prefs/apps) and is skipped without keys. */
 export const SUBREDDITS = ["LocalLLaMA", "MachineLearning", "artificial", "SaaS", "startups", "IOT", "robotics", "PLC", "ERP", "devops", "CTO", "automation"];
-const REDDIT_UA = "server:seo-studio:1.0 (by DevVibe)";
+const REDDIT_UA = "server:project-5-devvibe-seo-studio:1.0 (by DevVibe)";
 
 export function redditEnabled() {
   return !!(env.redditClientId && env.redditClientSecret);

@@ -2,7 +2,7 @@
 # Then fill the secret values in the Render dashboard (Environment tab).
 services:
   - type: web
-    name: seo-studio
+    name: project-5-devvibe-seo-studio
     runtime: node
     plan: free
     region: frankfurt

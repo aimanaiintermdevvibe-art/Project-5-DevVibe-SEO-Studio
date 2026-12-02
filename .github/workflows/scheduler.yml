@@ -3,7 +3,7 @@
 #   1. scan: live trends + keyword research for every DevVibe service, in-app alerts, publish reminders
 #   2. loop over every service: auto-draft its best topic (brief + AI draft + quality gate), one request each
 # Every Monday 05:30 UTC (10:30 PKT): site health check, then weekly analytics and learning.
-# Add two repository secrets: APP_URL (e.g. https://seo-studio.onrender.com) and CRON_SECRET (same as in Render).
+# Add two repository secrets: APP_URL (e.g. https://project-5-devvibe-seo-studio.onrender.com) and CRON_SECRET (same as in Render).
 # The first request also wakes the free Render service if it was sleeping.
 name: scheduler
 

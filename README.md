@@ -52,7 +52,7 @@ Row Level Security is on with no policies, so only this server can read or write
 
 1. Push this folder to a private GitHub repository.
 2. Render → New → Blueprint → choose the repository (it reads `render.yaml`).
-3. In the service's Environment tab, add the same values as `.env.local`. Set `APP_URL` to the Render address, e.g. `https://seo-studio.onrender.com`.
+3. In the service's Environment tab, add the same values as `.env.local`. Set `APP_URL` to the Render address, e.g. `https://project-5-devvibe-seo-studio.onrender.com`.
 4. Free services sleep after 15 minutes without traffic; the scheduler below wakes it.
 
 ## The 12-hour loop and the weekly analytics (free)
