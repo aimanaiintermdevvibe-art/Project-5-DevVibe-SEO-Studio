@@ -1,0 +1,105 @@
+# SEO Studio
+
+Internal tool for DevVibe's blog. Every 12 hours it loops over all DevVibe services. For each one it finds live trends, researches keywords and writes an AI draft of the best topic. A person edits and approves every post; alerts show inside the app. Every blog is saved, measured each week, and the app learns from the results. Everything runs on free tools.
+
+**Flow:** 12-hour loop over every service → live trends + keyword research (scored) → competitor check → SEO + AI brief → AI draft → quality gate → alert in the app → human edit → approval (in-app alert) → publish (by a person) → weekly analytics → learning feeds back into the scores and the AI writer.
+
+## Run it on your PC
+
+1. Install Node.js 22.
+2. Open a terminal in this folder and run `npm install`.
+3. Open `.env.local` and paste your keys (see below). `SESSION_SECRET`, `CRON_SECRET` and `DEMO_PASSWORD` are already generated.
+4. Run `npm run dev` and open http://localhost:3000.
+5. Sign in with a demo account. The password is `DEMO_PASSWORD` in `.env.local`.
+   - `admin@devvibe.demo`: settings, accounts, automation, everything
+   - `writer@devvibe.demo`: edits AI drafts and writes posts; gets trend and draft alerts
+   - `approver@devvibe.demo`: approves or sends back posts; gets approval alerts
+
+Without Supabase keys, data is saved in `.data/db.json` (fine for testing on your PC).
+
+## Keys (all free)
+
+| Variable | Where to get it |
+| --- | --- |
+| `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Supabase project → Project Settings → API (use the **secret** key, never the publishable one in code that runs in the browser) |
+| `SERPAPI_KEY` (optional) | https://serpapi.com/manage-api-key (250 searches/month) |
+| `GSC_SITE_URL`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_PRIVATE_KEY` (optional, recommended) | Google Search Console for the weekly analytics. Steps below. |
+| `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` (optional) | https://www.reddit.com/prefs/apps → create a "script" app |
+
+Restart the app after changing `.env.local`. Never commit `.env.local` or paste keys in chat. Discord is no longer used, so you can delete `DISCORD_WEBHOOK_URL`.
+
+### Google Search Console (weekly analytics)
+
+1. Google Cloud console → new project → APIs & Services → enable **Google Search Console API**.
+2. IAM & Admin → Service accounts → create one → Keys → Add key → JSON.
+3. From the JSON, copy `client_email` into `GOOGLE_SERVICE_ACCOUNT_EMAIL` and `private_key` into `GOOGLE_PRIVATE_KEY` (one line, in quotes, keep the `\n`).
+4. Search Console → Settings → Users and permissions → Add user → the `client_email` (Restricted is enough).
+5. `GSC_SITE_URL` is `sc-domain:devvibe.com` for a domain property, or `https://devvibe.com/` for a URL-prefix property.
+6. Settings → Connections → **Test Search Console**.
+
+Without it, the analytics still run (blog library, leads, approvals, SerpApi rank checks), but there are no clicks, impressions or rankings to learn from.
+
+## Set up Supabase (once, and again after this update)
+
+1. Create a free project at https://supabase.com.
+2. SQL Editor → New query → paste `supabase/schema.sql` → Run. It is safe to run again; it adds the new tables (`notifications`, `keywords`, `leads`, `analytics`).
+3. Put the project URL and secret key in `.env.local` (and in Render later).
+
+Row Level Security is on with no policies, so only this server can read or write the data.
+
+## Deploy on Render (free)
+
+1. Push this folder to a private GitHub repository.
+2. Render → New → Blueprint → choose the repository (it reads `render.yaml`).
+3. In the service's Environment tab, add the same values as `.env.local`. Set `APP_URL` to the Render address, e.g. `https://seo-studio.onrender.com`.
+4. Free services sleep after 15 minutes without traffic; the scheduler below wakes it.
+
+## The 12-hour loop and the weekly analytics (free)
+
+`.github/workflows/scheduler.yml` runs:
+
+- **Every 12 hours** (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
+  1. `task=scan`: live trends and keyword research for every service, hot-trend alerts, publish reminders.
+  2. Then one request per service (`task=draft&service=…`): the best new topic of that service gets a competitor check, brief, AI draft and quality gate (one AI revision if it fails). Writers get an alert in the app.
+- **Every Monday** (05:30 UTC): site health check, then weekly analytics and learning (`task=analytics`).
+
+In the GitHub repository → Settings → Secrets and variables → Actions, add:
+
+- `APP_URL`: the Render address
+- `CRON_SECRET`: the same value as in Render
+
+You can also run it by hand from the Actions tab (choose `scan` or `weekly`), or in the app: **Scan trends now** and **Auto-draft now** (dashboard), **Run analytics now** (Analytics).
+
+Auto-drafting has safety limits in **Settings → Automation**: drafts per service per day (default 1, plus 1 for a hot trend), minimum score (55), and Gemini calls always kept free for the team (6 of the daily 20). Nothing is published without a person.
+
+## What each part does
+
+- **Live trends**: Google Trends (11 countries), Google News per service and per sub-service, Hacker News, GitHub, Reddit (optional) and 17 release/industry feeds, every 12 hours. Only topics that fit a DevVibe service and its buyers are kept; skipped items keep their reason.
+- **Keyword bank** (new): the company has no target keywords, so the app researches them itself. Every 12 hours it runs Google Autocomplete for each sub-service in each audience's country. Weekly, it adds the searches people already find devvibe.com with (Search Console, with "quick wins" at position 8-20). It also takes the keywords in the old SEO file and the related searches from competitor checks. Local searches from markets DevVibe doesn't serve are filtered out. Mark keywords as **targets** to have them drafted first.
+- **Opportunity score**: demand, freshness, service fit, lead value, ease of ranking and audience. A seventh part, **track record**, is added once the weekly analytics have evidence. It weighs up to 15%, scaled by how much data there is.
+- **Competitors**: who ranks for the keyword (SerpApi) and what their pages contain: sections, length, schema and CTAs.
+- **Brief and draft**: Gemini, in DevVibe's voice (learned from the blog). It uses the company's case studies as proof and names a client only when allowed. It picks the reader's budget range and follows the lessons learned from past posts. `[[PROOF]]` spots and `[[VERIFY]]` marks remain where a person must check.
+- **Quality gate**: length, keyword placement, stuffing, structure, quick answer, FAQs, internal links, sources, CTA, duplicates, generic AI phrases and readability.
+- **In-app alerts** (replaces Discord): a bell with the unread count plus pop-ups on the same screen. Approvers are alerted when a post needs approval. Writers get alerts for hot trends, new AI drafts, decisions and publish reminders. Everyone gets the weekly report.
+- **Approval**: the approver approves in the app. Hot trends publish right after approval; planned posts go in the audience's morning slot.
+- **Publish**: WordPress is not connected yet, so a person pastes the exported HTML. Contact and booking links carry UTM tags (`utm_campaign=<slug>`) so leads show which blog they came from. JSON-LD matches the site's existing graph and reuses the `@id` values from the old SEO file.
+- **Leads** (new): log each enquiry with its blog, country, channel and budget range.
+- **Weekly analytics** (new): one library of every blog (tool-made and older site posts) with clicks, impressions, position, top searches and leads. Blogs are flagged **refresh** (stuck at position 8-20 or declining) or **retire** (no visibility after 90 days, or off-topic), with a one-click refresh. It also runs the plan's **SEO team test** (tool posts vs other posts, per post) and shows the team's pipeline numbers.
+- **Learning** (new): every week the app rebuilds each service's and sub-service's track record (results, leads by budget, approvals) and each trend source's approval rate. It writes up to 8 lessons for the AI writer from approver notes, what people changed in AI drafts, and the best and worst posts. Then it re-scores the keyword bank. Admins can drop lessons or add their own in Settings.
+- **Site health**: read-only weekly check of devvibe.com: AI crawler access, llms.txt (plus a suggested new one), sitemaps, schema, titles, descriptions, alt text and off-topic posts.
+
+## What the company provides (Settings)
+
+- **Contact details**: contact form, WhatsApp and booking link. There are no special offers; every post ends with a clear contact step.
+- **Case studies**: industry, country, problem, solution, results in numbers, and whether the client may be named. Add them one by one or import a JSON list.
+- **Old JSON SEO file**: upload or paste it. The app shows what it found (organization and service `@id`s, people, keywords) and reuses it.
+- **Budget ranges**: $0–5, $5–10, $10–50, $50–100, $100+, as the company gave them (edit the labels if they mean thousands). They replace the "ideal client" profile, since clients range from individuals to industrial companies.
+
+Publishing stays locked until the contact details, at least one case study and the budget ranges are in place. Everything else works without them.
+
+## Commands
+
+- `npm run dev`: development server
+- `npm run build` then `npm start`: production
+- `npm run lint`: code checks

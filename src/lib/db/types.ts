@@ -1,0 +1,291 @@
+import type { AudienceId } from "@/lib/audiences";
+
+export type Role = "admin" | "approver" | "writer";
+
+export type UserRow = {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  password_hash: string;
+  title?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SafeUser = Pick<UserRow, "id" | "email" | "name" | "role" | "title">;
+
+export type SourceType =
+  | "google-trends"
+  | "google-news"
+  | "hacker-news"
+  | "github"
+  | "reddit"
+  | "tech-feed"
+  | "autocomplete"
+  | "search-console"
+  | "seo-file"
+  | "manual";
+
+export type ScorePart = { key: string; label: string; value: number; weight: number; note: string };
+
+export type Opportunity = {
+  score: number;
+  parts: ScorePart[];
+  kind: "hot" | "planned";
+  reasons: string[];
+};
+
+export type Match = {
+  service: string;
+  sub: string | null;
+  fit: number;
+  matched: string[];
+  buyer: string[];
+  noise: string[];
+  softNoise?: string[];
+  learner?: string[];
+};
+
+export type TrendRow = {
+  id: string;
+  fingerprint: string;
+  status: "new" | "skipped" | "used" | "dismissed";
+  audience: AudienceId;
+  score: number;
+  created_at: string;
+  updated_at: string;
+  title: string;
+  source: SourceType;
+  sourceLabel: string;
+  url?: string;
+  country?: string;
+  traffic?: number;
+  publishedAt?: string;
+  summary?: string;
+  related?: string[];
+  buzz?: number;
+  match?: Match;
+  opportunity?: Opportunity;
+  ai?: { fits: boolean; buyerFit: number; angle: string; reason: string; model: string };
+  skipReason?: string;
+  seenCount: number;
+  lastSeen: string;
+  postId?: string;
+};
+
+export type BriefOutline = { h2: string; notes: string; h3: string[] };
+
+export type Brief = {
+  title_options: string[];
+  primary_keyword: string;
+  secondary_keywords: string[];
+  search_intent: string;
+  reader: string;
+  angle: string;
+  evergreen_angle: string;
+  quick_answer: string;
+  outline: BriefOutline[];
+  faqs: { q: string; hint: string }[];
+  internal_links: { url: string; anchor: string; where: string }[];
+  cta: { offer: string; placement: string };
+  proof_needed: string[];
+  facts_to_verify: string[];
+  slug: string;
+  meta_title: string;
+  meta_description: string;
+  /** Budget range of the reader this post is written for (one of the company's ranges, or "Any"). */
+  budget_range?: string;
+  model?: string;
+  generated_at?: string;
+};
+
+export type QualityCheck = {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  blocking: boolean;
+};
+
+export type QualityReport = {
+  checks: QualityCheck[];
+  score: number;
+  passed: boolean;
+  words: number;
+  proofMarkers: number;
+  verifyMarkers: number;
+  checked_at: string;
+};
+
+export type CompetitorPage = {
+  url: string;
+  domain: string;
+  position?: number;
+  title: string;
+  words?: number;
+  h2: string[];
+  schema: string[];
+  ctas: string[];
+  error?: string;
+};
+
+export type CompetitorReport = {
+  keyword: string;
+  country: string;
+  source: "serpapi" | "manual";
+  results: CompetitorPage[];
+  questions: string[];
+  related: string[];
+  bigBrands: number;
+  checked_at: string;
+};
+
+export type PostStatus = "brief" | "draft" | "in_review" | "changes_requested" | "approved" | "published" | "archived";
+
+export type HistoryItem = { at: string; by: string; action: string; note?: string };
+
+export type PostRow = {
+  id: string;
+  status: PostStatus;
+  service: string;
+  sub_service: string | null;
+  audience: AudienceId;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  kind: "hot" | "planned";
+  topic: string;
+  source?: { type: SourceType; label: string; title: string; url?: string; traffic?: number; detected_at?: string; related?: string[] } | null;
+  trend_id?: string | null;
+  opportunity?: Opportunity | null;
+  keyword_ideas: string[];
+  extra_instructions?: string;
+  competitors?: CompetitorReport | null;
+  brief?: Brief | null;
+  title?: string;
+  meta_title?: string;
+  meta_description?: string;
+  slug?: string;
+  excerpt?: string;
+  primary_keyword?: string;
+  draft_md?: string;
+  draft_model?: string;
+  linkedin_post?: string;
+  faqs?: { q: string; a: string }[];
+  quality?: QualityReport | null;
+  facts_checked?: boolean;
+  review?: {
+    submitted_by?: string;
+    submitted_by_id?: string;
+    submitted_at?: string;
+    decided_by?: string;
+    decided_at?: string;
+    decision?: "approved" | "changes_requested";
+    note?: string;
+  } | null;
+  slot?: { at: string; label: string; mode: "now" | "slot" } | null;
+  published_url?: string;
+  published_at?: string;
+  history: HistoryItem[];
+  /** Created by the 12-hour service loop (not by a person). */
+  auto?: boolean;
+  /** The first AI draft, kept so the weekly learning can see what people changed. */
+  ai_draft_md?: string;
+  /** Budget range of the reader (copied from the brief, editable). */
+  budget_range?: string;
+  /** URL of an existing blog this post refreshes. */
+  refresh_of?: string | null;
+  /** When the in-app "time to publish" alert was sent. */
+  reminded_at?: string;
+};
+
+export type EventRow = {
+  id: string;
+  created_at: string;
+  type: string;
+  post_id?: string | null;
+  user_id?: string | null;
+  note?: string;
+  meta?: Record<string, unknown>;
+};
+
+export type CrawlRow = {
+  id: string;
+  created_at: string;
+  [key: string]: unknown;
+};
+
+export type SettingRow = { id: string; updated_at?: string; value: unknown };
+
+export type CacheRow = { id: string; created_at: string; value: unknown };
+
+/* ------------------------------ in-app alerts ------------------------------ */
+
+export type NotificationType = "approval" | "decision" | "hot-trends" | "auto-draft" | "publish-reminder" | "weekly-report" | "scan" | "system";
+
+export type NotificationRow = {
+  id: string;
+  created_at: string;
+  type: NotificationType;
+  title: string;
+  body?: string;
+  link?: string;
+  post_id?: string | null;
+  /** Who sees it: anyone with one of these roles, or one of these user ids. Neither = everyone. */
+  roles?: Role[];
+  users?: string[];
+  read_by: string[];
+  tone?: "info" | "good" | "warn" | "hot";
+};
+
+/* ------------------------------ keyword bank ------------------------------ */
+
+/** Where the app found a keyword. The company has no target list, so the app builds it itself. */
+export type KeywordSource = "autocomplete" | "search-console" | "seo-file" | "serp" | "brief";
+
+export type KeywordRow = {
+  id: string;
+  keyword: string;
+  status: "new" | "target" | "used" | "ignored";
+  service: string;
+  sub: string | null;
+  audience: AudienceId;
+  score: number;
+  created_at: string;
+  updated_at: string;
+  sources: KeywordSource[];
+  /** Best Google Autocomplete position seen (0 = first suggestion). */
+  rank?: number;
+  /** Search Console numbers for this query (last 28 days). */
+  gsc?: { clicks: number; impressions: number; position: number; page?: string; at: string };
+  /** Ranks on page 1-2 already (position 8-20): a small push can bring clicks. */
+  quickWin?: boolean;
+  match: Match;
+  opportunity: Opportunity;
+  postIds?: string[];
+  seenCount: number;
+  lastSeen: string;
+};
+
+/* ------------------------------ leads ------------------------------ */
+
+export type LeadChannel = "contact-form" | "whatsapp" | "booking" | "email" | "phone" | "other";
+
+export type LeadRow = {
+  id: string;
+  created_at: string;
+  post_id?: string | null;
+  url?: string;
+  title?: string;
+  service?: string;
+  sub?: string | null;
+  country?: string;
+  audience?: AudienceId | "other";
+  /** One of the company's budget ranges, e.g. "$10–50". */
+  range: string;
+  channel: LeadChannel;
+  note?: string;
+  created_by?: string;
+  created_by_name?: string;
+};

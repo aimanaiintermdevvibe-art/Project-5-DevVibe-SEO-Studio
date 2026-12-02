@@ -1,0 +1,39 @@
+# Render Blueprint (free web service). Render → New → Blueprint → pick this repo.
+# Then fill the secret values in the Render dashboard (Environment tab).
+services:
+  - type: web
+    name: seo-studio
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SERPAPI_KEY
+        sync: false
+      - key: GSC_SITE_URL
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_EMAIL
+        sync: false
+      - key: GOOGLE_PRIVATE_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: GEMINI_DAILY_LIMIT
+        value: "20"

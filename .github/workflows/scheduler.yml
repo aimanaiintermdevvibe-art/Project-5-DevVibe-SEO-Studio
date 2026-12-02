@@ -1,0 +1,71 @@
+# Free scheduler for SEO Studio (GitHub Actions).
+# Every 12 hours (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
+#   1. scan: live trends + keyword research for every DevVibe service, in-app alerts, publish reminders
+#   2. loop over every service: auto-draft its best topic (brief + AI draft + quality gate), one request each
+# Every Monday 05:30 UTC (10:30 PKT): site health check, then weekly analytics and learning.
+# Add two repository secrets: APP_URL (e.g. https://seo-studio.onrender.com) and CRON_SECRET (same as in Render).
+# The first request also wakes the free Render service if it was sleeping.
+name: scheduler
+
+on:
+  schedule:
+    - cron: "7 */12 * * *"
+    - cron: "30 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "scan = trends + keywords + auto-drafts for every service; weekly = site check + analytics"
+        default: "scan"
+        type: choice
+        options: [scan, weekly]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Pick task
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "task=${{ github.event.inputs.task }}" >> "$GITHUB_OUTPUT";
+          elif [ "${{ github.event.schedule }}" = "30 5 * * 1" ]; then echo "task=weekly" >> "$GITHUB_OUTPUT";
+          else echo "task=scan" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Wake the app
+        run: curl -s -o /dev/null -w "%{http_code}\n" --max-time 120 --retry 3 --retry-delay 20 "$APP_URL/api/health" || true
+
+      - name: Scan every service (trends + keywords)
+        if: steps.pick.outputs.task == 'scan'
+        run: |
+          code=$(curl -s -o scan.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=scan")
+          head -c 3000 scan.json; echo
+          test "$code" = "200"
+
+      - name: Auto-draft, one service at a time
+        if: steps.pick.outputs.task == 'scan'
+        run: |
+          failed=0
+          for service in $(jq -r '.services[]' scan.json); do
+            echo "== $service"
+            code=$(curl -s -o draft.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=draft&service=$service")
+            head -c 1500 draft.json; echo
+            [ "$code" = "200" ] || failed=1
+          done
+          exit $failed
+
+      - name: Weekly site health check
+        if: steps.pick.outputs.task == 'weekly'
+        run: |
+          code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=crawl")
+          head -c 3000 out.json; echo
+          test "$code" = "200"
+
+      - name: Weekly analytics and learning
+        if: always() && steps.pick.outputs.task == 'weekly'
+        run: |
+          code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=analytics")
+          head -c 3000 out.json; echo
+          test "$code" = "200"
