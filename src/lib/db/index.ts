@@ -185,15 +185,18 @@ const localStore: Store = {
 
 /* ---------------------------- supabase driver ---------------------------- */
 
-const globalForSb = globalThis as unknown as { __seoStudioSb?: SupabaseClient };
+const globalForSb = globalThis as unknown as { __seoStudioSb?: { id: string; client: SupabaseClient } };
 
 function sb(): SupabaseClient {
-  if (!globalForSb.__seoStudioSb) {
-    globalForSb.__seoStudioSb = createClient(env.supabaseUrl!, env.supabaseKey!, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+  // Rebuilt when the URL or key changes, so editing .env.local while `npm run dev` runs takes effect.
+  const id = `${env.supabaseUrl}|${env.supabaseKey}`;
+  if (globalForSb.__seoStudioSb?.id !== id) {
+    globalForSb.__seoStudioSb = {
+      id,
+      client: createClient(env.supabaseUrl!, env.supabaseKey!, { auth: { persistSession: false, autoRefreshToken: false } }),
+    };
   }
-  return globalForSb.__seoStudioSb;
+  return globalForSb.__seoStudioSb.client;
 }
 
 function toDb(table: Table, row: Record<string, unknown>) {

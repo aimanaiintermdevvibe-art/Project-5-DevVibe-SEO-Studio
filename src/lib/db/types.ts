@@ -20,7 +20,6 @@ export type SourceType =
   | "google-news"
   | "hacker-news"
   | "github"
-  | "reddit"
   | "tech-feed"
   | "autocomplete"
   | "search-console"
@@ -222,7 +221,7 @@ export type CacheRow = { id: string; created_at: string; value: unknown };
 
 /* ------------------------------ in-app alerts ------------------------------ */
 
-export type NotificationType = "approval" | "decision" | "hot-trends" | "auto-draft" | "publish-reminder" | "weekly-report" | "scan" | "system";
+export type NotificationType = "approval" | "decision" | "hot-trends" | "auto-draft" | "publish-reminder" | "weekly-report" | "ai-answers" | "scan" | "system";
 
 export type NotificationRow = {
   id: string;

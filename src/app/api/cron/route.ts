@@ -5,6 +5,7 @@ import { runCrawl } from "@/lib/crawler";
 import { runReminders } from "@/lib/reminders";
 import { autoDraftAll, autoDraftService } from "@/lib/autodraft";
 import { runWeeklyAnalytics } from "@/lib/analytics";
+import { runCitationCheck } from "@/lib/citations";
 import { SERVICES } from "@/lib/taxonomy";
 
 /**
@@ -14,6 +15,7 @@ import { SERVICES } from "@/lib/taxonomy";
  *   GET /api/cron?task=drafts               -> all services in one request (manual runs)
  *   GET /api/cron?task=crawl                -> weekly site health check
  *   GET /api/cron?task=analytics            -> weekly analytics and learning (after the crawl)
+ *   GET /api/cron?task=citations            -> weekly AI answers check: does Google AI Mode / Gemini name DevVibe?
  *   GET /api/cron?task=reminders            -> publish reminders only
  * Requires the header:  Authorization: Bearer <CRON_SECRET>
  */
@@ -41,6 +43,10 @@ export async function GET(req: Request) {
     if (task === "analytics") {
       const r = await runWeeklyAnalytics("cron");
       return Response.json({ ok: true, task, week: r.id, totals: r.totals, pipeline: r.pipeline, learned: r.learned.changes, ms: r.ms });
+    }
+    if (task === "citations") {
+      const r = await runCitationCheck("cron");
+      return Response.json({ ok: true, task, summary: r.summary, changes: r.changes, notes: r.notes, ms: r.ms });
     }
     if (task === "draft") {
       const service = params.get("service") ?? "";

@@ -1,8 +1,8 @@
 # SEO Studio
 
-Internal tool for DevVibe's blog. Every 12 hours it loops over all DevVibe services. For each one it finds live trends, researches keywords and writes an AI draft of the best topic. A person edits and approves every post; alerts show inside the app. Every blog is saved, measured each week, and the app learns from the results. Everything runs on free tools.
+Internal tool for DevVibe's blog. Every 12 hours it loops over all DevVibe services. For each one it finds live trends, researches keywords and writes an AI draft of the best topic. A person edits and approves every post; alerts show inside the app. Every blog is saved, measured each week, and the app learns from the results. Each week it also checks whether AI answers (Google AI Mode, Gemini) name DevVibe. Everything runs on free tools.
 
-**Flow:** 12-hour loop over every service → live trends + keyword research (scored) → competitor check → SEO + AI brief → AI draft → quality gate → alert in the app → human edit → approval (in-app alert) → publish (by a person) → weekly analytics → learning feeds back into the scores and the AI writer.
+**Flow:** 12-hour loop over every service → live trends + keyword research (scored) → competitor check → SEO + AI brief → AI draft → quality gate → alert in the app → human edit → approval (in-app alert) → publish (by a person) → weekly analytics + AI answers check → learning feeds back into the scores and the AI writer.
 
 ## Run it on your PC
 
@@ -23,11 +23,13 @@ Without Supabase keys, data is saved in `.data/db.json` (fine for testing on you
 | --- | --- |
 | `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Supabase project → Project Settings → API (use the **secret** key, never the publishable one in code that runs in the browser) |
-| `SERPAPI_KEY` (optional) | https://serpapi.com/manage-api-key (250 searches/month) |
+| `SERPAPI_KEY` (optional) | https://serpapi.com/manage-api-key (250 searches/month). Used for competitor checks and the weekly AI answers check (about 35 searches a month). |
 | `GSC_SITE_URL`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_PRIVATE_KEY` (optional, recommended) | Google Search Console for the weekly analytics. Steps below. |
-| `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` (optional) | https://www.reddit.com/prefs/apps → create a "script" app |
+| `GITHUB_TOKEN` (optional) | GitHub → Settings → Developer settings → Fine-grained tokens → public repositories, no permissions. Raises the GitHub trend source's rate limit (useful on Render). |
 
-Restart the app after changing `.env.local`. Never commit `.env.local` or paste keys in chat. Discord is no longer used, so you can delete `DISCORD_WEBHOOK_URL`.
+`GEMINI_MODEL` and `GEMINI_FAST_MODEL` stay blank: the app picks the newest free Flash and Flash-Lite models itself.
+
+Restart the app after changing `.env.local`. Never commit `.env.local` or paste keys in chat. Discord and Reddit are no longer used: alerts are in the app, and Reddit no longer gives out new API keys.
 
 ### Google Search Console (weekly analytics)
 
@@ -40,11 +42,13 @@ Restart the app after changing `.env.local`. Never commit `.env.local` or paste 
 
 Without it, the analytics still run (blog library, leads, approvals, SerpApi rank checks), but there are no clicks, impressions or rankings to learn from.
 
-## Set up Supabase (once, and again after this update)
+## Set up Supabase (once)
 
 1. Create a free project at https://supabase.com.
-2. SQL Editor → New query → paste `supabase/schema.sql` → Run. It is safe to run again; it adds the new tables (`notifications`, `keywords`, `leads`, `analytics`).
+2. SQL Editor → New query → paste `supabase/schema.sql` → Run. This creates all 11 tables.
 3. Put the project URL and secret key in `.env.local` (and in Render later).
+
+If `schema.sql` changes later, run it again in the **same** project; never create a new one. The script only adds what is missing and keeps your existing data. (The AI answers check needed no new table: it is saved in `settings`.)
 
 Row Level Security is on with no policies, so only this server can read or write the data.
 
@@ -62,20 +66,20 @@ Row Level Security is on with no policies, so only this server can read or write
 - **Every 12 hours** (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
   1. `task=scan`: live trends and keyword research for every service, hot-trend alerts, publish reminders.
   2. Then one request per service (`task=draft&service=…`): the best new topic of that service gets a competitor check, brief, AI draft and quality gate (one AI revision if it fails). Writers get an alert in the app.
-- **Every Monday** (05:30 UTC): site health check, then weekly analytics and learning (`task=analytics`).
+- **Every Monday** (05:30 UTC): site health check, then weekly analytics and learning (`task=analytics`), then the AI answers check (`task=citations`).
 
 In the GitHub repository → Settings → Secrets and variables → Actions, add:
 
 - `APP_URL`: the Render address
 - `CRON_SECRET`: the same value as in Render
 
-You can also run it by hand from the Actions tab (choose `scan` or `weekly`), or in the app: **Scan trends now** and **Auto-draft now** (dashboard), **Run analytics now** (Analytics).
+You can also run it by hand from the Actions tab (choose `scan` or `weekly`), or in the app: **Scan trends now** and **Auto-draft now** (dashboard), **Run analytics now** (Analytics), **Check AI answers now** (AI answers).
 
 Auto-drafting has safety limits in **Settings → Automation**: drafts per service per day (default 1, plus 1 for a hot trend), minimum score (55), and Gemini calls always kept free for the team (6 of the daily 20). Nothing is published without a person.
 
 ## What each part does
 
-- **Live trends**: Google Trends (11 countries), Google News per service and per sub-service, Hacker News, GitHub, Reddit (optional) and 17 release/industry feeds, every 12 hours. Only topics that fit a DevVibe service and its buyers are kept; skipped items keep their reason.
+- **Live trends**: Google Trends (11 countries), Google News per service and per sub-service, Hacker News, GitHub and 17 release/industry feeds, every 12 hours. Only topics that fit a DevVibe service and its buyers are kept; skipped items keep their reason.
 - **Keyword bank** (new): the company has no target keywords, so the app researches them itself. Every 12 hours it runs Google Autocomplete for each sub-service in each audience's country. Weekly, it adds the searches people already find devvibe.com with (Search Console, with "quick wins" at position 8-20). It also takes the keywords in the old SEO file and the related searches from competitor checks. Local searches from markets DevVibe doesn't serve are filtered out. Mark keywords as **targets** to have them drafted first.
 - **Opportunity score**: demand, freshness, service fit, lead value, ease of ranking and audience. A seventh part, **track record**, is added once the weekly analytics have evidence. It weighs up to 15%, scaled by how much data there is.
 - **Competitors**: who ranks for the keyword (SerpApi) and what their pages contain: sections, length, schema and CTAs.
@@ -87,6 +91,7 @@ Auto-drafting has safety limits in **Settings → Automation**: drafts per servi
 - **Leads** (new): log each enquiry with its blog, country, channel and budget range.
 - **Weekly analytics** (new): one library of every blog (tool-made and older site posts) with clicks, impressions, position, top searches and leads. Blogs are flagged **refresh** (stuck at position 8-20 or declining) or **retire** (no visibility after 90 days, or off-topic), with a one-click refresh. It also runs the plan's **SEO team test** (tool posts vs other posts, per post) and shows the team's pipeline numbers.
 - **Learning** (new): every week the app rebuilds each service's and sub-service's track record (results, leads by budget, approvals) and each trend source's approval rate. It writes up to 8 lessons for the AI writer from approver notes, what people changed in AI drafts, and the best and worst posts. Then it re-scores the keyword bank. Admins can drop lessons or add their own in Settings.
+- **AI answers** (new): every Monday the app asks Google AI Mode (through SerpApi, one search per question) and Gemini up to 12 buyer questions, such as "Best AI agent development companies in the USA". It shows whether each answer names DevVibe or links to devvibe.com, which companies are recommended instead, and which sites the answers rely on. Those sites are where a mention helps most. Admins edit the questions on the page. On the free AI Studio key, Gemini can't use Google Search, so it answers from its own knowledge. ChatGPT and Perplexity are not checked because their APIs are paid.
 - **Site health**: read-only weekly check of devvibe.com: AI crawler access, llms.txt (plus a suggested new one), sitemaps, schema, titles, descriptions, alt text and off-topic posts.
 
 ## What the company provides (Settings)

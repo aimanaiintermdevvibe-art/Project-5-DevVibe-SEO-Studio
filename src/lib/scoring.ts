@@ -110,7 +110,6 @@ function demandScore(i: ScoreInput): { value: number; note: string } {
       return { value: clamp(20 + 15 * Math.log10(Math.max(t, 10)) + buzz * 3), note: `~${t.toLocaleString("en-US")}+ searches` };
     }
     case "hacker-news":
-    case "reddit":
     case "github": {
       const t = i.traffic ?? 200;
       return { value: clamp(10 + 15 * Math.log10(Math.max(t, 10)) + buzz * 4), note: i.sourceLabel ?? "community buzz" };

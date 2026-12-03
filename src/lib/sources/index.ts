@@ -105,52 +105,7 @@ export async function githubRising(topic: string): Promise<RawTrend[]> {
   }));
 }
 
-/* 5. Reddit: top posts of the day in buyer and builder communities.
-   Reddit now blocks anonymous requests, so this uses Reddit's free app-only OAuth
-   (create a "script" app at https://www.reddit.com/prefs/apps) and is skipped without keys. */
-export const SUBREDDITS = ["LocalLLaMA", "MachineLearning", "artificial", "SaaS", "startups", "IOT", "robotics", "PLC", "ERP", "devops", "CTO", "automation"];
-const REDDIT_UA = "server:project-5-devvibe-seo-studio:1.0 (by DevVibe)";
-
-export function redditEnabled() {
-  return !!(env.redditClientId && env.redditClientSecret);
-}
-
-const redditToken = globalThis as unknown as { __redditToken?: { value: string; until: number } };
-
-async function redditAuth(): Promise<string> {
-  const hit = redditToken.__redditToken;
-  if (hit && hit.until > Date.now()) return hit.value;
-  const basic = Buffer.from(env.redditClientId + ":" + env.redditClientSecret).toString("base64");
-  const res = await fetch("https://www.reddit.com/api/v1/access_token", {
-    method: "POST",
-    headers: { Authorization: "Basic " + basic, "Content-Type": "application/x-www-form-urlencoded", "User-Agent": REDDIT_UA },
-    body: "grant_type=client_credentials",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) throw new FetchError("Reddit login answered " + res.status, res.status);
-  const data = (await res.json()) as { access_token: string; expires_in: number };
-  redditToken.__redditToken = { value: data.access_token, until: Date.now() + (data.expires_in - 60) * 1000 };
-  return data.access_token;
-}
-
-export async function redditTop(): Promise<RawTrend[]> {
-  const token = await redditAuth();
-  const data = await fetchJson<{ data: { children: { data: { title: string; permalink: string; ups: number; num_comments: number; created_utc: number; subreddit: string; selftext?: string } }[] } }>(
-    "https://oauth.reddit.com/r/" + SUBREDDITS.join("+") + "/top?t=day&limit=60",
-    { headers: { Authorization: "Bearer " + token, "User-Agent": REDDIT_UA } },
-  );
-  return data.data.children.map(({ data: p }) => ({
-    title: p.title,
-    source: "reddit" as const,
-    sourceLabel: "Reddit r/" + p.subreddit + " · " + p.ups + " upvotes",
-    url: "https://www.reddit.com" + p.permalink,
-    traffic: p.ups * 5 + p.num_comments * 5,
-    publishedAt: new Date(p.created_utc * 1000).toISOString(),
-    summary: p.selftext?.slice(0, 300),
-  }));
-}
-
-/* 6. Release blogs and industry news (free RSS). Checked working on 2026-12-01. */
+/* 5. Release blogs and industry news (free RSS). Checked working on 2026-12-01. */
 export const TECH_FEEDS: { label: string; url: string }[] = [
   { label: "OpenAI News", url: "https://openai.com/news/rss.xml" },
   { label: "Google AI Blog", url: "https://blog.google/technology/ai/rss/" },
@@ -187,7 +142,7 @@ export async function techFeed(feed: { label: string; url: string }, maxAgeHours
     }));
 }
 
-/* 7. Google Autocomplete: what people actually type, per country (keyword ideas). */
+/* 6. Google Autocomplete: what people actually type, per country (keyword ideas). */
 export async function autocomplete(query: string, country: string): Promise<string[]> {
   const url = `https://suggestqueries.google.com/complete/search?client=firefox&hl=en&gl=${country.toLowerCase()}&q=${encodeURIComponent(query)}`;
   const r = await fetchText(url, { timeoutMs: 10000 });

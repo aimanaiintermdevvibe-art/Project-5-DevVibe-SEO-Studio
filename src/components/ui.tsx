@@ -43,7 +43,6 @@ const SOURCE_TEXT: Record<SourceType, string> = {
   "google-news": "Google News",
   "hacker-news": "Hacker News",
   github: "GitHub",
-  reddit: "Reddit",
   "tech-feed": "Release / industry news",
   autocomplete: "Google Autocomplete",
   "search-console": "Search Console",

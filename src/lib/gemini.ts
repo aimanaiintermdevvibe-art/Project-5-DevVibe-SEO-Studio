@@ -11,7 +11,8 @@ import { getSetting, setSetting } from "@/lib/db";
  * - Counts calls per day (quota resets at midnight Pacific = 13:00 PKT in winter, 12:00 in summer).
  */
 
-export type Purpose = "write" | "fast";
+/** write = briefs and drafts, fast = quick trend checks, cite = the weekly AI answers check. */
+export type Purpose = "write" | "fast" | "cite";
 
 const globalCache = globalThis as unknown as {
   __geminiModels?: { at: number; write: string[]; fast: string[]; all: string[] };
@@ -73,7 +74,7 @@ export function quotaDay(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
 }
 
-type Usage = { write: number; fast: number; byModel: Record<string, number> };
+type Usage = { write: number; fast: number; cite?: number; byModel: Record<string, number> };
 
 export async function getUsage(day = quotaDay()): Promise<Usage> {
   return getSetting<Usage>(`usage:gemini:${day}`, { write: 0, fast: 0, byModel: {} });
@@ -82,7 +83,7 @@ export async function getUsage(day = quotaDay()): Promise<Usage> {
 async function recordUsage(purpose: Purpose, model: string) {
   const day = quotaDay();
   const u = await getUsage(day);
-  u[purpose] += 1;
+  u[purpose] = (u[purpose] ?? 0) + 1;
   u.byModel[model] = (u.byModel[model] ?? 0) + 1;
   await setSetting(`usage:gemini:${day}`, u);
 }
@@ -162,6 +163,62 @@ export async function generateJson<T>(opts: {
           if (err.status === 503 || err.status === 500) {
             await new Promise((r) => setTimeout(r, 2500));
             continue; // retry same model once
+          }
+          if (err.status === 429 || err.status === 404 || (err.status === 400 && /not (found|supported)/i.test(err.message))) break; // next model
+        }
+        throw friendly(err);
+      }
+    }
+  }
+  throw friendly(lastError);
+}
+
+/* ------------------------------ assistant answers ------------------------------ */
+
+const groundingState = globalThis as unknown as { __geminiNoGroundingAt?: number };
+
+export type AssistantAnswer = { text: string; sources: { title: string; url: string }[]; grounded: boolean; model: string };
+
+/**
+ * Answers a question the way an AI assistant would (for the AI answers check). Uses Google Search
+ * grounding when the key allows it; the free AI Studio tier usually refuses it (429), so the app then
+ * answers from the model's own knowledge and tries grounding again a day later.
+ */
+export async function assistantAnswer(question: string, system: string): Promise<AssistantAnswer> {
+  const ai = client();
+  const { fast } = await discoverModels();
+  const candidates = fast.slice(0, 3);
+  if (!candidates.length) throw new AiError("No Gemini Flash model is available for this API key.");
+  const groundingBlocked = () => !!groundingState.__geminiNoGroundingAt && Date.now() - groundingState.__geminiNoGroundingAt < 24 * 3600000;
+
+  let lastError: unknown;
+  for (const model of candidates) {
+    let grounded = !groundingBlocked();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await ai.models.generateContent({
+          model,
+          contents: question,
+          config: { systemInstruction: system, temperature: 0.3, ...(grounded ? { tools: [{ googleSearch: {} }] } : {}) },
+        });
+        await recordUsage("cite", model);
+        const text = res.text ?? "";
+        if (!text) throw new AiError("Gemini returned an empty answer.");
+        const chunks = res.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const sources = chunks.flatMap((c) => (c.web?.uri ? [{ title: c.web.title ?? "", url: c.web.uri }] : []));
+        return { text, sources, grounded, model };
+      } catch (err) {
+        lastError = err;
+        if (err instanceof ApiError) {
+          if (grounded && (err.status === 429 || err.status === 403 || (err.status === 400 && /search|tool|ground/i.test(err.message)))) {
+            // Search grounding is not part of this key's free quota: answer without it.
+            groundingState.__geminiNoGroundingAt = Date.now();
+            grounded = false;
+            continue;
+          }
+          if (err.status === 503 || err.status === 500) {
+            await new Promise((r) => setTimeout(r, 2500));
+            continue;
           }
           if (err.status === 429 || err.status === 404 || (err.status === 400 && /not (found|supported)/i.test(err.message))) break; // next model
         }

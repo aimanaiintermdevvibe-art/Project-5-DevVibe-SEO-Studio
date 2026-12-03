@@ -2,7 +2,7 @@
 # Every 12 hours (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
 #   1. scan: live trends + keyword research for every DevVibe service, in-app alerts, publish reminders
 #   2. loop over every service: auto-draft its best topic (brief + AI draft + quality gate), one request each
-# Every Monday 05:30 UTC (10:30 PKT): site health check, then weekly analytics and learning.
+# Every Monday 05:30 UTC (10:30 PKT): site health check, then weekly analytics and learning, then the AI answers check.
 # Add two repository secrets: APP_URL (e.g. https://project-5-devvibe-seo-studio.onrender.com) and CRON_SECRET (same as in Render).
 # The first request also wakes the free Render service if it was sleeping.
 name: scheduler
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "scan = trends + keywords + auto-drafts for every service; weekly = site check + analytics"
+        description: "scan = trends + keywords + auto-drafts for every service; weekly = site check + analytics + AI answers"
         default: "scan"
         type: choice
         options: [scan, weekly]
@@ -67,5 +67,12 @@ jobs:
         if: always() && steps.pick.outputs.task == 'weekly'
         run: |
           code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=analytics")
+          head -c 3000 out.json; echo
+          test "$code" = "200"
+
+      - name: Weekly AI answers check
+        if: always() && steps.pick.outputs.task == 'weekly'
+        run: |
+          code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=citations")
           head -c 3000 out.json; echo
           test "$code" = "200"

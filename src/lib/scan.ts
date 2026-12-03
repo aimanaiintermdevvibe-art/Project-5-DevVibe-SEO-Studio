@@ -10,12 +10,12 @@ import { getLearning, learnedFor, type Learning } from "@/lib/learning";
 import { pruneKeywords, researchKeywords } from "@/lib/keywords";
 import { runReminders } from "@/lib/reminders";
 import { pool } from "@/lib/sources/http";
-import { githubRising, googleNews, googleTrends, hackerNews, redditEnabled, redditTop, TECH_FEEDS, techFeed, type RawTrend } from "@/lib/sources";
+import { githubRising, googleNews, googleTrends, hackerNews, TECH_FEEDS, techFeed, type RawTrend } from "@/lib/sources";
 import type { TrendRow } from "@/lib/db/types";
 
 /**
  * The 12-hour loop. Every run:
- * 1. reads the shared signals once (Google Trends in 11 countries, Hacker News, GitHub, Reddit, 17 feeds),
+ * 1. reads the shared signals once (Google Trends in 11 countries, Hacker News, GitHub, 17 feeds),
  * 2. loops over every DevVibe service: its own Google News searches (per audience and per sub-service),
  *    Hacker News searches, and keyword research (Google Autocomplete per sub-service and country),
  * 3. keeps only topics that fit a service and its buyers (skipped ones keep their reason),
@@ -82,7 +82,7 @@ async function runJobs(jobs: Job[], limit: number, items: Item[], sources: ScanS
       const got = await job.run();
       sources.push({ name: job.name, items: got.length });
       for (const g of got) {
-        // Country sources belong to that audience; global sources (HN, GitHub, Reddit, feeds) go to the primary US audience.
+        // Country sources belong to that audience; global sources (HN, GitHub, feeds) go to the primary US audience.
         const audience = job.audience ?? (g.country ? audienceForCountry(g.country)?.id : undefined) ?? "us";
         items.push({ ...g, audience });
       }
@@ -98,7 +98,6 @@ function globalJobs(): Job[] {
   for (const a of AUDIENCES) for (const c of a.countries) jobs.push({ name: `Google Trends ${c.code}`, run: () => googleTrends(c.code), audience: a.id });
   jobs.push({ name: "Hacker News front page", run: () => hackerNews() });
   for (const t of GITHUB_TOPICS) jobs.push({ name: `GitHub · ${t}`, run: () => githubRising(t) });
-  if (redditEnabled()) jobs.push({ name: "Reddit communities", run: () => redditTop() });
   for (const f of TECH_FEEDS) jobs.push({ name: f.label, run: () => techFeed(f) });
   return jobs;
 }

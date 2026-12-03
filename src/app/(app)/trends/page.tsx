@@ -41,7 +41,7 @@ export default async function TrendsPage({ searchParams }: PageProps<"/trends">)
     <>
       <PageHead
         title="Live trends"
-        sub={`Checked every ${SCAN_EVERY_HOURS} hours in a loop over every DevVibe service: Google Trends (11 countries), Google News per service and sub-service, Hacker News, GitHub, Reddit and 17 release/industry feeds. Only topics that fit a service and its buyers are kept; skipped ones keep their reason.`}
+        sub={`Checked every ${SCAN_EVERY_HOURS} hours in a loop over every DevVibe service: Google Trends (11 countries), Google News per service and sub-service, Hacker News, GitHub and 17 release/industry feeds. Only topics that fit a service and its buyers are kept; skipped ones keep their reason.`}
         actions={
           <ActionForm action={scanNowAction}>
             <SubmitButton className="btn secondary" pending="Starting…">

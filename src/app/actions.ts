@@ -15,6 +15,7 @@ import { runScan, scanRunning } from "@/lib/scan";
 import { runCrawl } from "@/lib/crawler";
 import { autoDraftAll, autoDraftRunning } from "@/lib/autodraft";
 import { analyticsRunning, normUrl, runWeeklyAnalytics } from "@/lib/analytics";
+import { citationsRunning, MAX_QUESTIONS, runCitationCheck, saveQuestions } from "@/lib/citations";
 import { getCompany, getAuto, readiness, saveAuto, saveCompany, type AutoSettings, type CaseStudy, type CompanySettings } from "@/lib/settings";
 import { getLearning, learnedFor, saveLearning } from "@/lib/learning";
 import { upsertKeywords } from "@/lib/keywords";
@@ -706,6 +707,25 @@ export async function analyticsNowAction(_: ActionState): Promise<ActionState> {
     if (analyticsRunning()) throw new Error("The weekly analytics are already running.");
     inBackground(user, "Weekly analytics", () => runWeeklyAnalytics("manual"));
     return "Building the weekly analytics in the background (about a minute). You will get an alert when it is ready.";
+  });
+}
+
+export async function citationsNowAction(_: ActionState): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser(["admin", "approver"]);
+    if (citationsRunning()) throw new Error("The AI answers check is already running.");
+    inBackground(user, "AI answers check", () => runCitationCheck("manual"));
+    return "Asking Google AI Mode and Gemini in the background (2–3 minutes). You will get an alert when it is done.";
+  });
+}
+
+export async function saveCitationQuestionsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser(["admin"]);
+    const lines = s(fd, "questions").split(/\r?\n/);
+    const saved = await saveQuestions(lines);
+    const extra = lines.filter((l) => l.trim()).length > MAX_QUESTIONS ? ` Only the first ${MAX_QUESTIONS} are kept (each uses a SerpApi search every week).` : "";
+    return `Saved ${saved.length} question(s). The next check uses them.${extra}`;
   });
 }
 
