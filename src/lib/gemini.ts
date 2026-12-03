@@ -94,8 +94,56 @@ export type JsonSchema = Record<string, unknown>;
 
 export class AiError extends Error {}
 
+/**
+ * Time limits per call. Without one, a request to a busy model can hang for up to 10 minutes (Google's
+ * own limit), which blocks the scheduler. A call that runs out of time moves on to the next model.
+ */
+const WRITE_TIMEOUT_MS = 150_000;
+const QUICK_TIMEOUT_MS = 90_000;
+
+const isTimeout = (err: unknown) => err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError" || /aborted|timed? ?out/i.test(err.message));
+
+/** Models that just failed (quota, overload, timeout) are skipped for a while so later calls go straight to one that works. */
+const cooling = globalThis as unknown as { __geminiCooldown?: Record<string, number> };
+
+function coolDown(model: string, minutes: number) {
+  (cooling.__geminiCooldown ??= {})[model] = Date.now() + minutes * 60000;
+}
+
+function readyFirst(models: string[]): string[] {
+  const until = cooling.__geminiCooldown ?? {};
+  const now = Date.now();
+  // Models still cooling down go last instead of being dropped, so a call never has nothing to try.
+  return [...models.filter((m) => !(until[m] > now)), ...models.filter((m) => until[m] > now)];
+}
+
+/** Decides what to do after a failed call: retry the same model, move to the next one, or give up. */
+function nextStep(err: unknown, model: string, attempt: number): "retry" | "next" | "stop" {
+  if (isTimeout(err)) {
+    coolDown(model, 15);
+    return "next";
+  }
+  if (err instanceof ApiError) {
+    if (err.status === 503 || err.status === 500) {
+      if (attempt === 0) return "retry";
+      coolDown(model, 5);
+      return "next";
+    }
+    if (err.status === 429) {
+      coolDown(model, 15);
+      return "next";
+    }
+    if (err.status === 404 || (err.status === 400 && /not (found|supported)/i.test(err.message))) {
+      coolDown(model, 360);
+      return "next";
+    }
+  }
+  return "stop";
+}
+
 function friendly(err: unknown): AiError {
   if (err instanceof AiError) return err;
+  if (isTimeout(err)) return new AiError("Gemini did not answer in time (Google's servers are busy). Try again in a few minutes.");
   if (err instanceof ApiError) {
     if (err.status === 429)
       return new AiError("Gemini free quota is used up for now (too many requests today or this minute). Try again in a minute, or tomorrow after 13:00 PKT when the daily quota resets.");
@@ -136,7 +184,7 @@ export async function generateJson<T>(opts: {
   }
   const ai = client();
   const { write, fast } = await discoverModels();
-  const candidates = (opts.purpose === "write" ? write : fast).slice(0, 4);
+  const candidates = readyFirst(opts.purpose === "write" ? write : fast).slice(0, 4);
   if (!candidates.length) throw new AiError("No Gemini Flash model is available for this API key.");
 
   let lastError: unknown;
@@ -151,6 +199,7 @@ export async function generateJson<T>(opts: {
             responseMimeType: "application/json",
             responseJsonSchema: opts.schema,
             temperature: opts.temperature ?? 0.6,
+            httpOptions: { timeout: opts.purpose === "write" ? WRITE_TIMEOUT_MS : QUICK_TIMEOUT_MS },
           },
         });
         await recordUsage(opts.purpose, model);
@@ -159,13 +208,12 @@ export async function generateJson<T>(opts: {
         return { data: parseJson<T>(text), model };
       } catch (err) {
         lastError = err;
-        if (err instanceof ApiError) {
-          if (err.status === 503 || err.status === 500) {
-            await new Promise((r) => setTimeout(r, 2500));
-            continue; // retry same model once
-          }
-          if (err.status === 429 || err.status === 404 || (err.status === 400 && /not (found|supported)/i.test(err.message))) break; // next model
+        const step = nextStep(err, model, attempt);
+        if (step === "retry") {
+          await new Promise((r) => setTimeout(r, 2500));
+          continue; // same model once more
         }
+        if (step === "next") break;
         throw friendly(err);
       }
     }
@@ -187,19 +235,25 @@ export type AssistantAnswer = { text: string; sources: { title: string; url: str
 export async function assistantAnswer(question: string, system: string): Promise<AssistantAnswer> {
   const ai = client();
   const { fast } = await discoverModels();
-  const candidates = fast.slice(0, 3);
+  const candidates = readyFirst(fast).slice(0, 3);
   if (!candidates.length) throw new AiError("No Gemini Flash model is available for this API key.");
   const groundingBlocked = () => !!groundingState.__geminiNoGroundingAt && Date.now() - groundingState.__geminiNoGroundingAt < 24 * 3600000;
 
   let lastError: unknown;
   for (const model of candidates) {
     let grounded = !groundingBlocked();
+    let retried = 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await ai.models.generateContent({
           model,
           contents: question,
-          config: { systemInstruction: system, temperature: 0.3, ...(grounded ? { tools: [{ googleSearch: {} }] } : {}) },
+          config: {
+            systemInstruction: system,
+            temperature: 0.3,
+            httpOptions: { timeout: QUICK_TIMEOUT_MS },
+            ...(grounded ? { tools: [{ googleSearch: {} }] } : {}),
+          },
         });
         await recordUsage("cite", model);
         const text = res.text ?? "";
@@ -216,12 +270,14 @@ export async function assistantAnswer(question: string, system: string): Promise
             grounded = false;
             continue;
           }
-          if (err.status === 503 || err.status === 500) {
-            await new Promise((r) => setTimeout(r, 2500));
-            continue;
-          }
-          if (err.status === 429 || err.status === 404 || (err.status === 400 && /not (found|supported)/i.test(err.message))) break; // next model
         }
+        const step = nextStep(err, model, retried);
+        if (step === "retry") {
+          retried++;
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
+        if (step === "next") break;
         throw friendly(err);
       }
     }

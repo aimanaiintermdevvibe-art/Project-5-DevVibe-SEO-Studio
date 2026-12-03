@@ -50,8 +50,9 @@ jobs:
           failed=0
           for service in $(jq -r '.services[]' scan.json); do
             echo "== $service"
-            code=$(curl -s -o draft.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=draft&service=$service")
-            head -c 1500 draft.json; echo
+            # "|| code=timeout" keeps the loop going if one service is slow, so the others still get drafted.
+            code=$(curl -s -o draft.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=draft&service=$service") || code="timeout"
+            if [ "$code" = "timeout" ]; then echo "No answer within 10 minutes (the app may still finish this draft)."; else head -c 1500 draft.json; echo; fi
             [ "$code" = "200" ] || failed=1
           done
           exit $failed
