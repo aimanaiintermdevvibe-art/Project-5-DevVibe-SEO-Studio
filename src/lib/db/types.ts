@@ -187,7 +187,7 @@ export type PostRow = {
   published_url?: string;
   published_at?: string;
   history: HistoryItem[];
-  /** Created by auto-drafting after a scan (not by a person). */
+  /** Created by the 12-hour service loop (not by a person). */
   auto?: boolean;
   /** The first AI draft, kept so the weekly learning can see what people changed. */
   ai_draft_md?: string;

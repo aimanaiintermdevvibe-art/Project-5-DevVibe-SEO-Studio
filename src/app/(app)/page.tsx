@@ -9,7 +9,7 @@ import { getUsage } from "@/lib/gemini";
 import { serpUsage } from "@/lib/sources/serpapi";
 import { keyStatus, env } from "@/lib/env";
 import { HOT_THRESHOLD, nextScanAt, SCAN_EVERY_HOURS, type ScanStats } from "@/lib/scan";
-import { hourLabel, lastAutoDrafts } from "@/lib/autodraft";
+import { lastAutoDrafts } from "@/lib/autodraft";
 import { latestReport } from "@/lib/analytics";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -50,7 +50,7 @@ export default async function Dashboard() {
     <>
       <PageHead
         title={`Hello, ${user.name.split(" ")[0]}`}
-        sub={`Every ${SCAN_EVERY_HOURS} hours the app scans live trends for all ${SERVICES.length} DevVibe services. Each day it drafts the best topic across them (plus one for a hot trend). A person edits and approves every post.`}
+        sub={`Every ${SCAN_EVERY_HOURS} hours the app loops over all ${SERVICES.length} DevVibe services: live trends, keyword research and an AI draft of each service's best topic. A person edits and approves every post.`}
         actions={
           <>
             <ActionForm action={scanNowAction} className="row">
@@ -97,14 +97,10 @@ export default async function Dashboard() {
 
       <section className="card">
         <div className="card-head">
-          <h2>The {SCAN_EVERY_HOURS}-hour trend scan</h2>
+          <h2>The {SCAN_EVERY_HOURS}-hour service loop</h2>
           <span className="hint">
-            Next scan {timeUntil(next, now)} ({fmtDate(new Date(next).toISOString())}) · last {lastScan ? `${timeAgo(lastScan.at, now)} (${lastScan.trigger})` : "never"} ·{" "}
-            {auto.enabled ? (
-              `auto-draft ${auto.dailyTotal}/day from ${hourLabel(auto.draftHour)}${auto.hotExtra ? " + 1 for a hot trend" : ""}`
-            ) : (
-              <Link href="/settings#automation">auto-draft off</Link>
-            )}
+            Next run {timeUntil(next, now)} ({fmtDate(new Date(next).toISOString())}) · last {lastScan ? `${timeAgo(lastScan.at, now)} (${lastScan.trigger})` : "never"} ·{" "}
+            {auto.enabled ? `auto-draft on, ${auto.perServicePerDay}/service/day` : <Link href="/settings#automation">auto-draft off</Link>}
           </span>
         </div>
         <div className="loop">
@@ -131,7 +127,7 @@ export default async function Dashboard() {
                 ) : (
                   <span className="faint">Not scanned yet.</span>
                 )}
-                {d && d.status !== "skipped" ? (
+                {d ? (
                   <span className={d.status === "failed" ? "" : "muted"} style={d.status === "failed" ? { color: "var(--bad)" } : undefined}>
                     {d.status === "drafted" && d.postId ? (
                       <>
@@ -149,18 +145,6 @@ export default async function Dashboard() {
             );
           })}
         </div>
-        {auto.enabled && drafts.all ? (
-          <p className="small muted" style={{ marginBottom: 0 }}>
-            Last auto-draft check ({timeAgo(drafts.all.at, now)}):{" "}
-            {drafts.all.status === "drafted" && drafts.all.postId ? (
-              <>
-                drafted <Link href={`/posts/${drafts.all.postId}`}>{drafts.all.title?.slice(0, 70)}</Link> for {drafts.all.name}.
-              </>
-            ) : (
-              drafts.all.reason
-            )}
-          </p>
-        ) : null}
       </section>
 
       <div className="grid two">

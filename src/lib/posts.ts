@@ -33,7 +33,7 @@ export const STEPS = [
   { key: "publish", label: "Publish" },
 ] as const;
 
-/** Who did something: a signed-in person, or the automatic loop. */
+/** Who did something: a signed-in person, or the automatic 12-hour loop. */
 export type Actor = { id: string | null; name: string };
 export const AUTO_ACTOR: Actor = { id: null, name: "SEO Studio (auto)" };
 

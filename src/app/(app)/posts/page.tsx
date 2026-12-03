@@ -31,7 +31,7 @@ export default async function PostsPage({ searchParams }: PageProps<"/posts">) {
     <>
       <PageHead
         title="Posts"
-        sub="Every post goes Brief → AI draft → Quality gate → Human edit → Approval → Publish. Posts marked Auto were drafted by the app after a scan and wait for a person."
+        sub="Every post goes Brief → AI draft → Quality gate → Human edit → Approval → Publish. Posts marked Auto were drafted by the 12-hour loop and wait for a person."
         actions={
           <Link className="btn" href="/services">
             Start a post

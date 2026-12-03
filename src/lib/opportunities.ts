@@ -29,7 +29,7 @@ export type OpportunityResult = { trends: Candidate[]; keywords: Candidate[]; er
 
 /**
  * Step 3 of the flow: live topics for the chosen service/sub-service and audience.
- * Combines the 2-hour scans, a fresh news/community search, Google Autocomplete keyword ideas
+ * Combines the 12-hour scan, a fresh news/community search, Google Autocomplete keyword ideas
  * and the keyword bank the app builds itself.
  * Cached for 30 minutes so reopening the page costs nothing.
  */

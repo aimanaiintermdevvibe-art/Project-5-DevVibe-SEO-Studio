@@ -12,7 +12,7 @@ import type { KeywordRow, KeywordSource, Match, SourceType } from "@/lib/db/type
 /**
  * Keyword bank. The company has no target keywords (earlier blogs brought no clients), so the app
  * builds and ranks the list itself:
- * - every 12 hours (full scans), for every service and sub-service: Google Autocomplete in each audience's country,
+ * - every 12 hours, for every service and sub-service: Google Autocomplete in each audience's country,
  * - weekly: queries people already find devvibe.com with (Search Console), with "quick wins" flagged,
  * - once: keywords from the company's old SEO file,
  * - when competitors are checked: Google's related searches.
@@ -152,7 +152,7 @@ export async function rescoreKeywords(learning: Learning): Promise<number> {
 }
 
 /**
- * One service's keyword research for the full scan (every 12 hours): Google Autocomplete for every sub-service,
+ * One service's keyword research for the 12-hour loop: Google Autocomplete for every sub-service,
  * in every audience's main country (Pakistan only for its focus topics). The seed rotates each run.
  */
 export async function researchKeywords(service: Service, run: number, learning: Learning | null): Promise<{ added: number; updated: number; queries: number; errors: string[] }> {

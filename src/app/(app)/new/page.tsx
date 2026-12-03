@@ -79,7 +79,7 @@ export default async function NewPostPage({ searchParams }: PageProps<"/new">) {
           <OwnTopic service={service.slug} sub={sub?.slug ?? null} audience={audience.id} />
           <Suspense
             key={`${service.slug}-${sub?.slug}-${audience.id}-${one(sp.refresh)}`}
-            fallback={<div className="card loading">Checking Google News, Hacker News, the latest scans, the keyword bank and Google Autocomplete for {audience.name}…</div>}
+            fallback={<div className="card loading">Checking Google News, Hacker News, the 12-hour scan, the keyword bank and Google Autocomplete for {audience.name}…</div>}
           >
             <Opportunities service={service.slug} sub={sub?.slug ?? null} audience={audience.id} refresh={one(sp.refresh) === "1"} base={`${base}&audience=${audience.id}`} />
           </Suspense>

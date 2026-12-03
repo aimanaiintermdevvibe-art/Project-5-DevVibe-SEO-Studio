@@ -155,16 +155,12 @@ export function caseStudyLine(c: CaseStudy): string {
 
 /* ------------------------------ automation ------------------------------ */
 
-/** Auto-drafting after the 2-hour scans: how far the app may take a topic on its own. */
+/** The 12-hour loop over every service: how far it may take a topic on its own. */
 export type AutoSettings = {
-  /** Write a brief and an AI draft for the best topics. */
+  /** Write a brief and an AI draft for the best topic of each service. */
   enabled: boolean;
-  /** Planned drafts per day across all services (Pakistan calendar day): the best topics win. */
-  dailyTotal: number;
-  /** Hour (Pakistan time, 0-23) from which the day's planned drafts are written. */
-  draftHour: number;
-  /** One extra draft a day for a hot trend, at any hour (hot posts publish right after approval). */
-  hotExtra: boolean;
+  /** Max automatic drafts per service per day (Pakistan calendar day). */
+  perServicePerDay: number;
   /** Only topics with at least this opportunity score are drafted. */
   minScore: number;
   /** If the draft fails the quality gate, let the AI revise it once. */
@@ -175,16 +171,10 @@ export type AutoSettings = {
   competitorCheck: boolean;
 };
 
-/**
- * 1 planned draft a day (one post every 24 hours) + 1 for a hot trend = at most 2 drafts, about 4-6 of
- * the 20 free Gemini writing calls, and 2 SerpApi searches.
- */
-export const DEFAULT_AUTO: AutoSettings = { enabled: true, dailyTotal: 1, draftHour: 9, hotExtra: true, minScore: 55, autoRevise: true, reserveCalls: 6, competitorCheck: true };
+export const DEFAULT_AUTO: AutoSettings = { enabled: true, perServicePerDay: 1, minScore: 55, autoRevise: true, reserveCalls: 6, competitorCheck: true };
 
 export async function getAuto(): Promise<AutoSettings> {
-  // Settings saved before the daily total existed still carry "perServicePerDay"; it is ignored.
-  const { perServicePerDay: _old, ...saved } = await getSetting<Partial<AutoSettings> & { perServicePerDay?: number }>("auto", {});
-  return { ...DEFAULT_AUTO, ...saved };
+  return { ...DEFAULT_AUTO, ...(await getSetting<Partial<AutoSettings>>("auto", {})) };
 }
 
 export async function saveAuto(next: AutoSettings) {

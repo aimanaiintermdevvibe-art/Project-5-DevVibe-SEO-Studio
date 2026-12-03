@@ -90,7 +90,7 @@ export function keyStatus(): KeyStatus[] {
       note: "Clicks, impressions and rankings for the weekly analytics, plus the keywords people already find the site with. Free.",
     },
     { key: "SESSION_SECRET", label: "Session secret", set: !!env.sessionSecret, required: true, note: "Signs login cookies. Already generated for you." },
-    { key: "CRON_SECRET", label: "Scheduler secret", set: !!env.cronSecret, required: true, note: "Protects the 2-hour scan and weekly analytics links. Already generated for you." },
+    { key: "CRON_SECRET", label: "Scheduler secret", set: !!env.cronSecret, required: true, note: "Protects the 12-hour scan and weekly analytics links. Already generated for you." },
     { key: "APP_URL", label: "App address", set: !!process.env.APP_URL, required: false, note: "Set it to the Render URL after deploying (used by the scheduler)." },
   ];
 }

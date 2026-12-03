@@ -14,21 +14,18 @@ import { githubRising, googleNews, googleTrends, hackerNews, TECH_FEEDS, techFee
 import type { TrendRow } from "@/lib/db/types";
 
 /**
- * The trend scan, every 2 hours. Every run:
+ * The 12-hour loop. Every run:
  * 1. reads the shared signals once (Google Trends in 11 countries, Hacker News, GitHub, 17 feeds),
- * 2. loops over every DevVibe service: its own Google News searches per audience and Hacker News searches,
+ * 2. loops over every DevVibe service: its own Google News searches (per audience and per sub-service),
+ *    Hacker News searches, and keyword research (Google Autocomplete per sub-service and country),
  * 3. keeps only topics that fit a service and its buyers (skipped ones keep their reason),
- * 4. asks Gemini for a second opinion on the best new topics (one batch call),
+ * 4. asks Gemini for a second opinion on the best new topics,
  * 5. alerts the team in the app about hot trends and due publish slots.
- * Every 12 hours the scan is "full": it also searches Google News per sub-service and runs keyword
- * research (Google Autocomplete per sub-service and country). Keywords change slowly, and doing that
- * every 2 hours would send Google so many requests that it could start blocking the app.
- * Auto-drafting runs right after each scan (see lib/autodraft.ts and the scheduler).
+ * Auto-drafting (brief + AI draft for each service's best topic) runs right after, one service at a time
+ * (see lib/autodraft.ts and the scheduler).
  */
 
-export const SCAN_EVERY_HOURS = 2;
-/** Keyword research and sub-service news searches run on the first scan after this many hours. */
-export const FULL_SCAN_EVERY_HOURS = 12;
+export const SCAN_EVERY_HOURS = 12;
 export const HOT_THRESHOLD = 70;
 const MIN_FIT = 45;
 
@@ -56,8 +53,6 @@ export type ScanStats = {
   aiChecked: number;
   alerts: number;
   run?: number;
-  /** Full scan: also keyword research and sub-service news (every 12 hours). */
-  full?: boolean;
   services?: ServiceScan[];
   reminders?: number;
   sources: { name: string; items: number; error?: string }[];
@@ -108,13 +103,13 @@ function globalJobs(): Job[] {
 }
 
 /** One service's own searches: Google News per audience and per sub-service, plus Hacker News. */
-function serviceJobs(svc: Service, full: boolean): Job[] {
+function serviceJobs(svc: Service): Job[] {
   const jobs: Job[] = [];
   const serviceQuery = orQuery(svc.subs.map((s) => s.terms[0]).slice(0, 6));
   for (const a of AUDIENCES) jobs.push({ name: `Google News ${a.news.gl} · ${svc.name}`, run: () => googleNews(serviceQuery, a, "1d"), audience: a.id });
-  // Full scans only: each sub-service in the two primary editions (US and Europe).
+  // Each sub-service in the two primary editions (US and Europe).
   const primary = AUDIENCES.filter((a) => a.tier === "primary");
-  for (const sub of full ? svc.subs : []) {
+  for (const sub of svc.subs) {
     for (const a of primary) jobs.push({ name: `Google News ${a.news.gl} · ${sub.name}`, run: () => googleNews(orQuery(sub.terms.slice(0, 3)), a, "1d"), audience: a.id });
   }
   for (const q of HN_QUERIES[svc.slug] ?? []) jobs.push({ name: `Hacker News · ${q}`, run: () => hackerNews(q) });
@@ -178,31 +173,24 @@ export async function runScan(trigger: string): Promise<ScanStats> {
     const learning: Learning = await getLearning();
     const run = (await getSetting<number>("scan:runs", 0)) + 1;
     await setSetting("scan:runs", run);
-    // Full scan (keyword research + sub-service news) every 12 hours, and whenever someone clicks "Scan now".
-    const lastFull = await getSetting<string | null>("scan:lastFull", null);
-    const full = trigger === "manual" || !lastFull || Date.now() - Date.parse(lastFull) >= (FULL_SCAN_EVERY_HOURS - 0.5) * 3600000;
-    const fullRun = full ? (await getSetting<number>("scan:fullRuns", 0)) + 1 : 0;
-    if (full) await setSetting("scan:fullRuns", fullRun);
 
     const items: Item[] = [];
     const sources: ScanStats["sources"] = [];
     await runJobs(globalJobs(), 5, items, sources);
 
-    // The loop over every service: its own searches (and keyword research on full scans).
+    // The loop over every service: its own searches and keyword research.
     const perService: ServiceScan[] = [];
     for (const svc of SERVICES) {
       const before = items.length;
       const srcBefore = sources.length;
-      await runJobs(serviceJobs(svc, full), 5, items, sources);
+      await runJobs(serviceJobs(svc), 5, items, sources);
       let keywords = { added: 0, updated: 0, queries: 0 };
-      if (full) {
-        try {
-          const k = await researchKeywords(svc, fullRun, learning);
-          keywords = { added: k.added, updated: k.updated, queries: k.queries };
-          if (k.errors.length) sources.push({ name: `Keyword research · ${svc.name}`, items: k.added + k.updated, error: k.errors[0] });
-        } catch (err) {
-          sources.push({ name: `Keyword research · ${svc.name}`, items: 0, error: err instanceof Error ? err.message.slice(0, 160) : String(err) });
-        }
+      try {
+        const k = await researchKeywords(svc, run, learning);
+        keywords = { added: k.added, updated: k.updated, queries: k.queries };
+        if (k.errors.length) sources.push({ name: `Keyword research · ${svc.name}`, items: k.added + k.updated, error: k.errors[0] });
+      } catch (err) {
+        sources.push({ name: `Keyword research · ${svc.name}`, items: 0, error: err instanceof Error ? err.message.slice(0, 160) : String(err) });
       }
       perService.push({
         slug: svc.slug,
@@ -216,7 +204,7 @@ export async function runScan(trigger: string): Promise<ScanStats> {
     }
 
     const now = new Date().toISOString();
-    const stats: ScanStats = { at: now, trigger, ms: 0, seen: items.length, matched: 0, skipped: 0, added: 0, updated: 0, hot: 0, aiChecked: 0, alerts: 0, run, full, sources };
+    const stats: ScanStats = { at: now, trigger, ms: 0, seen: items.length, matched: 0, skipped: 0, added: 0, updated: 0, hot: 0, aiChecked: 0, alerts: 0, run, sources };
 
     // Deduplicate within this scan. The same article often appears in several countries' news;
     // it is kept once, under the first (highest-tier) audience that saw it.
@@ -363,7 +351,6 @@ export async function runScan(trigger: string): Promise<ScanStats> {
 
     stats.reminders = (await runReminders().catch(() => ({ reminded: 0 }))).reminded;
     await cleanup();
-    if (full) await setSetting("scan:lastFull", now);
     stats.ms = Date.now() - started;
     await setSetting("scan:last", stats);
     const history = await getSetting<ScanStats[]>("scan:history", []);
@@ -388,7 +375,7 @@ async function cleanup() {
   await pruneKeywords().catch(() => null);
 }
 
-/** The scheduler runs at minute 7 of every second hour, UTC (.github/workflows/scheduler.yml). */
+/** The scheduler runs at minute 7 of 00:00 and 12:00 UTC (.github/workflows/scheduler.yml). */
 export const SCAN_MINUTE_UTC = 7;
 
 /** When the next automatic scan is due (GitHub may start it a few minutes late). */
