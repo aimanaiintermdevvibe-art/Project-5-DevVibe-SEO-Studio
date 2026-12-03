@@ -5,7 +5,7 @@ import type { PostRow } from "@/lib/db/types";
 
 /**
  * Alerts the team in the app when an approved post's audience slot arrives (a person publishes it).
- * Runs with every 12-hour scan and, lazily, whenever someone has the app open (throttled to every
+ * Runs with every 2-hour scan and, lazily, whenever someone has the app open (throttled to every
  * 5 minutes), so reminders are on time without an hourly job.
  */
 export async function runReminders(): Promise<{ reminded: number }> {

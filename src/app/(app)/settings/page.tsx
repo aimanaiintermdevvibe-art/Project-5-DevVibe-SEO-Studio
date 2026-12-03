@@ -8,7 +8,7 @@ import { getAuto, getCompany, readiness, type CaseStudy, type CompanySettings } 
 import { getLearning } from "@/lib/learning";
 import { parseSeoFile } from "@/lib/seofile";
 import { VOICE_SAMPLE_URLS } from "@/lib/writer";
-import { SCAN_EVERY_HOURS } from "@/lib/scan";
+import { FULL_SCAN_EVERY_HOURS, SCAN_EVERY_HOURS } from "@/lib/scan";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { fmtDate, PageHead, safeHref } from "@/components/ui";
@@ -124,11 +124,11 @@ export default async function SettingsPage() {
   const keys = keyStatus();
   const users = admin ? await store().list<UserRow>("users", { order: ["created_at", "asc"] }) : [];
   const seo = c.oldSchema ? parseSeoFile(c.oldSchema) : null;
-  const perDay = auto.enabled ? SERVICES.length * auto.perServicePerDay : 0;
+  const perDay = auto.enabled ? auto.dailyTotal + (auto.hotExtra ? 1 : 0) : 0;
 
   return (
     <>
-      <PageHead title="Settings" sub="What the company provides, the brand voice, the 12-hour automation, connections and accounts." />
+      <PageHead title="Settings" sub="What the company provides, the brand voice, the automation, connections and accounts." />
 
       <section className="card" id="company">
         <div className="card-head">
@@ -400,25 +400,30 @@ export default async function SettingsPage() {
         <div className="card-head">
           <div className="section-title">
             <Num n={5} />
-            <h2>Automation: the {SCAN_EVERY_HOURS}-hour loop</h2>
+            <h2>Automation: scans every {SCAN_EVERY_HOURS} hours, drafts daily</h2>
           </div>
           <span className={`badge ${auto.enabled ? "good" : ""}`}>{auto.enabled ? `Auto-drafting on · up to ${perDay}/day` : "Auto-drafting off"}</span>
         </div>
         <p className="small muted">
-          Every {SCAN_EVERY_HOURS} hours the app loops over all {SERVICES.length} services: it finds live trends and researches keywords for each, then takes each service&apos;s best topic through the
-          competitor check, brief, AI draft and quality gate. Writers get an alert in the app; a person still edits, adds proof and approves. Gemini free limit: {env.geminiDailyLimit} writing calls a
-          day.
+          Every {SCAN_EVERY_HOURS} hours the app scans live trends for all {SERVICES.length} services (keyword research every {FULL_SCAN_EVERY_HOURS} hours). From the draft hour on, it takes the best
+          topic across all services through the competitor check, brief, AI draft and quality gate; services take turns. A hot trend gets one extra draft at any hour. Writers get an alert in the app;
+          a person still edits, adds proof and approves. Gemini free limit: {env.geminiDailyLimit} writing calls a day (2–3 per draft).
         </p>
         <ActionForm action={saveAutoAction} className="stack">
           <fieldset disabled={!admin} style={{ border: 0, padding: 0, margin: 0 }} className="stack">
             <label className="check">
-              <input type="checkbox" name="enabled" defaultChecked={auto.enabled} /> Write a brief and an AI draft for the best topic of each service
+              <input type="checkbox" name="enabled" defaultChecked={auto.enabled} /> Write a brief and an AI draft for the best topics
             </label>
             <div className="grid four">
               <label className="field">
-                Drafts per service per day
-                <input name="perServicePerDay" type="number" min={0} max={3} defaultValue={auto.perServicePerDay} />
-                <span className="help">+1 allowed for a hot trend</span>
+                Planned drafts per day
+                <input name="dailyTotal" type="number" min={0} max={4} defaultValue={auto.dailyTotal} />
+                <span className="help">across all services · 1 = one post every 24 hours</span>
+              </label>
+              <label className="field">
+                Draft hour (PKT, 0–23)
+                <input name="draftHour" type="number" min={0} max={23} defaultValue={auto.draftHour} />
+                <span className="help">written after the first scan from this hour</span>
               </label>
               <label className="field">
                 Minimum opportunity score
@@ -429,14 +434,17 @@ export default async function SettingsPage() {
                 <input name="reserveCalls" type="number" min={0} max={50} defaultValue={auto.reserveCalls} />
                 <span className="help">the loop stops before using these</span>
               </label>
-              <div className="stack tight small" style={{ paddingTop: 18 }}>
-                <label className="check">
-                  <input type="checkbox" name="autoRevise" defaultChecked={auto.autoRevise} /> Let the AI revise once if the quality gate fails
-                </label>
-                <label className="check">
-                  <input type="checkbox" name="competitorCheck" defaultChecked={auto.competitorCheck} /> Check competitors first (SerpApi, under 50% of the month&apos;s searches)
-                </label>
-              </div>
+            </div>
+            <div className="stack tight small">
+              <label className="check">
+                <input type="checkbox" name="hotExtra" defaultChecked={auto.hotExtra} /> One extra draft a day for a hot trend (any hour)
+              </label>
+              <label className="check">
+                <input type="checkbox" name="autoRevise" defaultChecked={auto.autoRevise} /> Let the AI revise once if the quality gate fails
+              </label>
+              <label className="check">
+                <input type="checkbox" name="competitorCheck" defaultChecked={auto.competitorCheck} /> Check competitors first (SerpApi, under 50% of the month&apos;s searches)
+              </label>
             </div>
             {admin ? (
               <div className="row">

@@ -6,7 +6,7 @@ import { store } from "@/lib/db";
 import { AUDIENCES, getAudience } from "@/lib/audiences";
 import { SERVICES, targetLabel } from "@/lib/taxonomy";
 import { normalize } from "@/lib/scoring";
-import { SCAN_EVERY_HOURS } from "@/lib/scan";
+import { FULL_SCAN_EVERY_HOURS } from "@/lib/scan";
 import { gscEnabled } from "@/lib/gsc";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -57,7 +57,7 @@ export default async function KeywordsPage({ searchParams }: PageProps<"/keyword
     <>
       <PageHead
         title="Keyword bank"
-        sub={`The company has no target keywords, so the app researches them itself: every ${SCAN_EVERY_HOURS} hours, Google Autocomplete for each sub-service in each audience's country; weekly, the searches people already find devvibe.com with (Search Console); plus the old SEO file and competitors' related searches. Each keyword is scored like a trend, including what the app has learned.`}
+        sub={`The company has no target keywords, so the app researches them itself: every ${FULL_SCAN_EVERY_HOURS} hours, Google Autocomplete for each sub-service in each audience's country; weekly, the searches people already find devvibe.com with (Search Console); plus the old SEO file and competitors' related searches. Each keyword is scored like a trend, including what the app has learned.`}
       />
 
       <div className="grid four">

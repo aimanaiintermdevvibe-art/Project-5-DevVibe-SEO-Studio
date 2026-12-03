@@ -1,8 +1,8 @@
 # SEO Studio
 
-Internal tool for DevVibe's blog. Every 12 hours it loops over all DevVibe services. For each one it finds live trends, researches keywords and writes an AI draft of the best topic. A person edits and approves every post; alerts show inside the app. Every blog is saved, measured each week, and the app learns from the results. Each week it also checks whether AI answers (Google AI Mode, Gemini) name DevVibe. Everything runs on free tools.
+Internal tool for DevVibe's blog. Every 2 hours it scans live trends for all DevVibe services (keyword research every 12 hours). Each day it writes an AI draft of the best topic across them, plus one for a hot trend. A person edits and approves every post; alerts show inside the app. Every blog is saved, measured each week, and the app learns from the results. Each week it also checks whether AI answers (Google AI Mode, Gemini) name DevVibe. Everything runs on free tools.
 
-**Flow:** 12-hour loop over every service → live trends + keyword research (scored) → competitor check → SEO + AI brief → AI draft → quality gate → alert in the app → human edit → approval (in-app alert) → publish (by a person) → weekly analytics + AI answers check → learning feeds back into the scores and the AI writer.
+**Flow:** 2-hour scan of every service → live trends + keyword research (scored) → daily pick of the best topic → competitor check → SEO + AI brief → AI draft → quality gate → alert in the app → human edit → approval (in-app alert) → publish (by a person) → weekly analytics + AI answers check → learning feeds back into the scores and the AI writer.
 
 ## Run it on your PC
 
@@ -59,13 +59,13 @@ Row Level Security is on with no policies, so only this server can read or write
 3. In the service's Environment tab, add the same values as `.env.local`. Set `APP_URL` to the Render address, e.g. `https://project-5-devvibe-seo-studio.onrender.com`.
 4. Free services sleep after 15 minutes without traffic; the scheduler below wakes it.
 
-## The 12-hour loop and the weekly analytics (free)
+## The 2-hour scan, the daily draft and the weekly analytics (free)
 
 `.github/workflows/scheduler.yml` runs:
 
-- **Every 12 hours** (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
-  1. `task=scan`: live trends and keyword research for every service, hot-trend alerts, publish reminders.
-  2. Then one request per service (`task=draft&service=…`): the best new topic of that service gets a competitor check, brief, AI draft and quality gate (one AI revision if it fails). Writers get an alert in the app.
+- **Every 2 hours** (minute 7 of every even UTC hour = 05:07, 07:07, 09:07 … PKT):
+  1. `task=scan`: live trends for every service, hot-trend alerts, publish reminders. Keyword research and the per-sub-service news searches run only on the first scan after 12 hours. Keywords change slowly, and running them every 2 hours could get the app blocked by Google.
+  2. `task=draft`: the app writes the next draft only if today's limits allow. The best topic across **all** services gets a competitor check, brief, AI draft and quality gate (one AI revision if it fails), and writers get an alert in the app. Services take turns, because each recent auto-draft lowers that service's topics a little.
 - **Every Monday** (05:30 UTC): site health check, then weekly analytics and learning (`task=analytics`), then the AI answers check (`task=citations`).
 
 In the GitHub repository → Settings → Secrets and variables → Actions, add:
@@ -75,11 +75,19 @@ In the GitHub repository → Settings → Secrets and variables → Actions, add
 
 You can also run it by hand from the Actions tab (choose `scan` or `weekly`), or in the app: **Scan trends now** and **Auto-draft now** (dashboard), **Run analytics now** (Analytics), **Check AI answers now** (AI answers).
 
-Auto-drafting has safety limits in **Settings → Automation**: drafts per service per day (default 1, plus 1 for a hot trend), minimum score (55), and Gemini calls always kept free for the team (6 of the daily 20). Nothing is published without a person.
+Auto-drafting has safety limits in **Settings → Automation**:
+
+- planned drafts per day across all services: default **1**, for one post every 24 hours
+- the draft hour: default **09:00 PKT**, so the draft is ready for the working day
+- **1 extra** draft a day for a hot trend, at any hour
+- minimum score: 55
+- Gemini calls always kept free for the team: 6 of the daily 20
+
+That is at most 2 drafts, or about 4–6 Gemini writing calls and 2 SerpApi searches a day. **Auto-draft now** on the dashboard skips the draft hour but keeps the daily limit. Nothing is published without a person.
 
 ## What each part does
 
-- **Live trends**: Google Trends (11 countries), Google News per service and per sub-service, Hacker News, GitHub and 17 release/industry feeds, every 12 hours. Only topics that fit a DevVibe service and its buyers are kept; skipped items keep their reason.
+- **Live trends**: Google Trends (11 countries), Google News per service and per sub-service, Hacker News, GitHub and 17 release/industry feeds, every 2 hours (the per-sub-service news searches every 12 hours). Only topics that fit a DevVibe service and its buyers are kept; skipped items keep their reason.
 - **Keyword bank** (new): the company has no target keywords, so the app researches them itself. Every 12 hours it runs Google Autocomplete for each sub-service in each audience's country. Weekly, it adds the searches people already find devvibe.com with (Search Console, with "quick wins" at position 8-20). It also takes the keywords in the old SEO file and the related searches from competitor checks. Local searches from markets DevVibe doesn't serve are filtered out. Mark keywords as **targets** to have them drafted first.
 - **Opportunity score**: demand, freshness, service fit, lead value, ease of ranking and audience. A seventh part, **track record**, is added once the weekly analytics have evidence. It weighs up to 15%, scaled by how much data there is.
 - **Competitors**: who ranks for the keyword (SerpApi) and what their pages contain: sections, length, schema and CTAs.

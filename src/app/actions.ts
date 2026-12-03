@@ -13,7 +13,7 @@ import { matchText, scoreOpportunity } from "@/lib/scoring";
 import { notify, APPROVERS } from "@/lib/notify";
 import { runScan, scanRunning } from "@/lib/scan";
 import { runCrawl } from "@/lib/crawler";
-import { autoDraftAll, autoDraftRunning } from "@/lib/autodraft";
+import { autoDraftRunning, autoDraftUntilDone, hourLabel } from "@/lib/autodraft";
 import { analyticsRunning, normUrl, runWeeklyAnalytics } from "@/lib/analytics";
 import { citationsRunning, MAX_QUESTIONS, runCitationCheck, saveQuestions } from "@/lib/citations";
 import { getCompany, getAuto, readiness, saveAuto, saveCompany, type AutoSettings, type CaseStudy, type CompanySettings } from "@/lib/settings";
@@ -567,7 +567,7 @@ export async function keywordStatusAction(_: ActionState, fd: FormData): Promise
     const k = await store().get<KeywordRow>("keywords", s(fd, "keywordId"));
     if (!k) throw new Error("Keyword not found.");
     await store().update("keywords", k.id, { status });
-    return status === "target" ? "Marked as a target: the 12-hour loop drafts targets first." : status === "ignored" ? "Ignored." : "Back in the list.";
+    return status === "target" ? "Marked as a target: auto-drafting picks targets first." : status === "ignored" ? "Ignored." : "Back in the list.";
   });
 }
 
@@ -678,18 +678,19 @@ export async function autoDraftNowAction(_: ActionState): Promise<ActionState> {
     const auto = await getAuto();
     if (!auto.enabled) throw new Error("Auto-drafting is turned off. Turn it on in Settings → Automation.");
     inBackground(user, "Auto-draft", async () => {
-      const results = await autoDraftAll("manual run");
+      // A person asked for it, so the draft hour is skipped; the daily total still applies.
+      const results = await autoDraftUntilDone("manual run", { anyHour: true });
       const drafted = results.filter((r) => r.status === "drafted").length;
       await notify({
         type: "auto-draft",
         title: `Auto-draft finished: ${drafted} new draft${drafted === 1 ? "" : "s"}`,
-        body: results.map((r) => `${r.name}: ${r.status === "drafted" ? `drafted "${r.title}"` : r.reason}`).join("\n"),
+        body: results.map((r) => (r.status === "drafted" ? `${r.name}: drafted "${r.title}"` : r.reason)).join("\n"),
         link: "/posts",
         users: [user.id],
         tone: drafted ? "good" : "info",
       });
     });
-    return "Drafting the best topic of each service in the background (a few minutes per service). Alerts will appear as drafts are ready.";
+    return `Drafting the best topic across all services in the background (a few minutes), within today's limit of ${auto.dailyTotal} planned draft${auto.dailyTotal === 1 ? "" : "s"}${auto.hotExtra ? " + 1 for a hot trend" : ""}. You will get an alert.`;
   });
 }
 
@@ -887,17 +888,19 @@ export async function saveAutoAction(_: ActionState, fd: FormData): Promise<Acti
     const current = await getAuto();
     const next: AutoSettings = {
       enabled: fd.get("enabled") === "on",
-      perServicePerDay: num("perServicePerDay", 0, 3, current.perServicePerDay),
+      dailyTotal: num("dailyTotal", 0, 4, current.dailyTotal),
+      draftHour: num("draftHour", 0, 23, current.draftHour),
+      hotExtra: fd.get("hotExtra") === "on",
       minScore: num("minScore", 30, 95, current.minScore),
       autoRevise: fd.get("autoRevise") === "on",
       reserveCalls: num("reserveCalls", 0, 50, current.reserveCalls),
       competitorCheck: fd.get("competitorCheck") === "on",
     };
     await saveAuto(next);
-    const perDay = next.enabled ? SERVICES.length * next.perServicePerDay : 0;
+    const perDay = next.enabled ? next.dailyTotal + (next.hotExtra ? 1 : 0) : 0;
     return next.enabled
-      ? `Saved. Up to ${perDay} automatic draft(s) a day (about ${perDay * (next.autoRevise ? 3 : 2)} AI calls at most), keeping ${next.reserveCalls} calls for the team.`
-      : "Saved. Auto-drafting is off; the 12-hour loop still finds trends and keywords.";
+      ? `Saved. ${next.dailyTotal} planned draft(s) a day from ${hourLabel(next.draftHour)}${next.hotExtra ? " + 1 for a hot trend" : ""}: at most ${perDay} (about ${perDay * (next.autoRevise ? 3 : 2)} AI calls), keeping ${next.reserveCalls} calls for the team.`
+      : "Saved. Auto-drafting is off; the 2-hour scan still finds trends and keywords.";
   });
 }
 

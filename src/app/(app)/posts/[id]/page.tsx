@@ -61,7 +61,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
           <span className="row" style={{ gap: 6 }}>
             <StatusBadge status={post.status} />
             <KindBadge kind={post.kind} />
-            {post.auto ? <span className="badge accent">Auto-drafted by the 12-hour loop</span> : null}
+            {post.auto ? <span className="badge accent">Auto-drafted by SEO Studio</span> : null}
             {post.refresh_of ? <span className="badge warn">Refresh of an existing blog</span> : null}
             {post.primary_keyword ? <span className="badge accent">Keyword: {post.primary_keyword}</span> : null}
             {post.quality ? <span className="badge">Quality {post.quality.score}/100</span> : null}
