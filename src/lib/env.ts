@@ -81,7 +81,7 @@ export function keyStatus(): KeyStatus[] {
   return [
     { key: "GEMINI_API_KEY", label: "Gemini API key", set: !!env.geminiKey, required: true, note: "Writes briefs and drafts (free AI Studio key)." },
     { key: "SUPABASE_URL + SUPABASE_SECRET_KEY", label: "Supabase database", set: !!(env.supabaseUrl && env.supabaseKey), required: true, note: "Without it, data is kept in a local file (fine on your PC, lost on Render restarts)." },
-    { key: "SERPAPI_KEY", label: "SerpApi (competitors)", set: !!env.serpApiKey, required: false, note: "Finds who ranks for a keyword and reads Google AI Mode answers for the AI answers page. 250 free searches a month." },
+    { key: "SERPAPI_KEY", label: "SerpApi (competitors)", set: !!env.serpApiKey, required: false, note: "Finds who ranks for a keyword, reads Google AI Mode answers (AI answers page) and Google search interest for the dashboard. 250 free searches a month." },
     {
       key: "GSC_SITE_URL + GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY",
       label: "Google Search Console",

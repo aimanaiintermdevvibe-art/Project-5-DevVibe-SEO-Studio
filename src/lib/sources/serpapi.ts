@@ -108,6 +108,38 @@ export async function googleAiMode(query: string, country: string): Promise<AiMo
   });
 }
 
+/* ------------------------------ Google Trends ------------------------------ */
+
+export type InterestRaw = { query: string; points: { t: number; v: number }[]; avg: number };
+
+/**
+ * Google search interest over the last 7 days (hourly, 0-100) for up to 5 search phrases, in ONE search.
+ * Values are relative: 100 is the busiest hour of the busiest phrase in the request.
+ */
+export async function googleTrendsInterest(terms: string[]): Promise<InterestRaw[]> {
+  if (!env.serpApiKey) throw new Error("SerpApi key is not set yet.");
+  const clean = [...new Set(terms.map((t) => t.replace(/,/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 5);
+  if (!clean.length) return [];
+  const usage = await serpUsage();
+  if (usage.used >= usage.limit) throw new Error(`SerpApi free searches for this month are used (${usage.used}/${usage.limit}).`);
+  const params = new URLSearchParams({ engine: "google_trends", q: clean.join(","), data_type: "TIMESERIES", date: "now 7-d", api_key: env.serpApiKey });
+  const data = await fetchJson<{
+    error?: string;
+    interest_over_time?: {
+      timeline_data?: { timestamp: string; values?: { query: string; extracted_value?: number }[] }[];
+      averages?: { query: string; value: number }[];
+    };
+  }>(`https://serpapi.com/search.json?${params}`, { timeoutMs: 60000 });
+  await setSetting(`usage:serpapi:${month()}`, usage.used + 1);
+  if (data.error) throw new Error(`SerpApi: ${data.error}`);
+  const timeline = data.interest_over_time?.timeline_data ?? [];
+  return clean.map((query) => ({
+    query,
+    points: timeline.map((p) => ({ t: Number(p.timestamp) * 1000, v: p.values?.find((x) => x.query === query)?.extracted_value ?? 0 })),
+    avg: data.interest_over_time?.averages?.find((a) => a.query === query)?.value ?? 0,
+  }));
+}
+
 export function safeDomain(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");

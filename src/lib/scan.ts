@@ -9,6 +9,7 @@ import { cleanupAlerts, notify, WRITERS } from "@/lib/notify";
 import { getLearning, learnedFor, type Learning } from "@/lib/learning";
 import { pruneKeywords, researchKeywords } from "@/lib/keywords";
 import { runReminders } from "@/lib/reminders";
+import { refreshTrendInterest } from "@/lib/interest";
 import { pool } from "@/lib/sources/http";
 import { githubRising, googleNews, googleTrends, hackerNews, TECH_FEEDS, techFeed, type RawTrend } from "@/lib/sources";
 import type { TrendRow } from "@/lib/db/types";
@@ -116,7 +117,7 @@ function serviceJobs(svc: Service): Job[] {
   return jobs;
 }
 
-type AiVerdict = { id: string; fits: boolean; sub_service: string; buyer_fit: number; angle: string; reason: string };
+type AiVerdict = { id: string; fits: boolean; sub_service: string; buyer_fit: number; angle: string; reason: string; query?: string };
 
 /** Optional second opinion from the fast Gemini model, in one batch call. */
 async function aiCheck(rows: TrendRow[]): Promise<Map<string, AiVerdict & { model: string }>> {
@@ -130,7 +131,7 @@ async function aiCheck(rows: TrendRow[]): Promise<Map<string, AiVerdict & { mode
     purpose: "fast",
     system:
       "You screen trending topics for DevVibe, a software engineering company whose clients range from individuals and startups to industrial enterprises. A topic FITS only if a useful blog post about it would attract people or businesses who might hire DevVibe for one of its sub-services. Consumer news, celebrity, sports, stock moves, gadget deals and pure research gossip do NOT fit.",
-    prompt: `DevVibe sub-services:\n${subs}\n\nTopics (JSON):\n${JSON.stringify(list)}\n\nFor every topic return: id, fits (true/false), sub_service (slug from the list), buyer_fit (0-100: how likely a reader is a potential client), angle (one line: the business angle DevVibe should take), reason (short).`,
+    prompt: `DevVibe sub-services:\n${subs}\n\nTopics (JSON):\n${JSON.stringify(list)}\n\nFor every topic return: id, fits (true/false), sub_service (slug from the list), buyer_fit (0-100: how likely a reader is a potential client), angle (one line: the business angle DevVibe should take), reason (short), query (the 1-3 word phrase people most often type into Google about this topic, lowercase and broad enough to be searched every day: use known product or company names, never a brand-new codename or a headline, e.g. "salesforce chatgpt" or "agentic ai").`,
     schema: {
       type: "object",
       properties: {
@@ -145,8 +146,9 @@ async function aiCheck(rows: TrendRow[]): Promise<Map<string, AiVerdict & { mode
               buyer_fit: { type: "integer" },
               angle: { type: "string" },
               reason: { type: "string" },
+              query: { type: "string" },
             },
-            required: ["id", "fits", "sub_service", "buyer_fit", "angle", "reason"],
+            required: ["id", "fits", "sub_service", "buyer_fit", "angle", "reason", "query"],
           },
         },
       },
@@ -305,7 +307,8 @@ export async function runScan(trigger: string): Promise<ScanStats> {
         if (!v) continue;
         stats.aiChecked++;
         const sub = getSub(row.match!.service, v.sub_service) ? v.sub_service : row.match!.sub;
-        const ai = { fits: v.fits, buyerFit: Math.max(0, Math.min(100, v.buyer_fit)), angle: v.angle, reason: v.reason, model: v.model };
+        const query = (v.query ?? "").toLowerCase().replace(/["']/g, "").trim().slice(0, 60) || undefined;
+        const ai = { fits: v.fits, buyerFit: Math.max(0, Math.min(100, v.buyer_fit)), angle: v.angle, reason: v.reason, model: v.model, query };
         const match = { ...row.match!, sub };
         const op = scoreOpportunity({ ...row, match, audience: getAudience(row.audience)!, ai, learned: learnedFor(learning, match.service, sub, row.source) });
         Object.assign(row, { ai, match, opportunity: op, score: op.score });
@@ -350,6 +353,8 @@ export async function runScan(trigger: string): Promise<ScanStats> {
     }
 
     stats.reminders = (await runReminders().catch(() => ({ reminded: 0 }))).reminded;
+    // Google search interest (last 7 days) for the top trends, shown on the dashboard. One SerpApi search.
+    await refreshTrendInterest().catch((err) => sources.push({ name: "Google Trends interest", items: 0, error: err instanceof Error ? err.message.slice(0, 160) : String(err) }));
     await cleanup();
     stats.ms = Date.now() - started;
     await setSetting("scan:last", stats);

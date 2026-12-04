@@ -66,7 +66,8 @@ export type TrendRow = {
   buzz?: number;
   match?: Match;
   opportunity?: Opportunity;
-  ai?: { fits: boolean; buyerFit: number; angle: string; reason: string; model: string };
+  /** Gemini second opinion. `query` is the short Google search for the topic (used for search-interest charts). */
+  ai?: { fits: boolean; buyerFit: number; angle: string; reason: string; model: string; query?: string };
   skipReason?: string;
   seenCount: number;
   lastSeen: string;

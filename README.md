@@ -23,7 +23,7 @@ Without Supabase keys, data is saved in `.data/db.json` (fine for testing on you
 | --- | --- |
 | `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Supabase project → Project Settings → API (use the **secret** key, never the publishable one in code that runs in the browser) |
-| `SERPAPI_KEY` (optional) | https://serpapi.com/manage-api-key (250 searches/month). Used for competitor checks and the weekly AI answers check (about 35 searches a month). |
+| `SERPAPI_KEY` (optional) | https://serpapi.com/manage-api-key (250 searches/month). Used for competitor checks (stops at half the month), the weekly AI answers check (about 35 a month) and the dashboard's Google search-interest lines (1 per scan, about 60 a month). |
 | `GSC_SITE_URL`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_PRIVATE_KEY` (optional, recommended) | Google Search Console for the weekly analytics. Steps below. |
 | `GITHUB_TOKEN` (optional) | GitHub → Settings → Developer settings → Fine-grained tokens → public repositories, no permissions. Raises the GitHub trend source's rate limit (useful on Render). |
 
@@ -92,6 +92,7 @@ Auto-drafting has safety limits in **Settings → Automation**: drafts per servi
 
 ## What each part does
 
+- **Dashboard**: KPI tiles with sparklines; **Trending now** with each topic's volume (searches, news stories, points or stars) and its Google search interest over the last 7 days (Google Trends through SerpApi, one search per scan for the top 5 topics). The best-scoring topic people actually search for is featured with a large chart. Below it: new trends per scan, new trends by service, Search Console clicks for the last 28 days, the content pipeline, free quotas, connections and the audience clock. Every chart has a hover readout, and the key ones can also be shown as a table.
 - **Live trends**: Google Trends (11 countries), Google News per service and per sub-service, Hacker News, GitHub and 17 release/industry feeds, every 12 hours. Only topics that fit a DevVibe service and its buyers are kept; skipped items keep their reason.
 - **Keyword bank** (new): the company has no target keywords, so the app researches them itself. Every 12 hours it runs Google Autocomplete for each sub-service in each audience's country. Weekly, it adds the searches people already find devvibe.com with (Search Console, with "quick wins" at position 8-20). It also takes the keywords in the old SEO file and the related searches from competitor checks. Local searches from markets DevVibe doesn't serve are filtered out. Mark keywords as **targets** to have them drafted first.
 - **Opportunity score**: demand, freshness, service fit, lead value, ease of ranking and audience. A seventh part, **track record**, is added once the weekly analytics have evidence. It weighs up to 15%, scaled by how much data there is.
