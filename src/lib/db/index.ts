@@ -303,6 +303,25 @@ export async function setSetting<T>(key: string, value: T): Promise<void> {
   await store().upsert("settings", { id: key, value });
 }
 
+const IMAGE_BUCKET = "post-images";
+
+/**
+ * Saves a file in Supabase Storage (public bucket "post-images", created on first use; free plan: 1 GB)
+ * and returns its public URL. Returns null without Supabase (local file mode).
+ */
+export async function storePublicFile(filePath: string, bytes: Buffer, contentType: string): Promise<string | null> {
+  if (!(env.supabaseUrl && env.supabaseKey)) return null;
+  const client = sb();
+  const upload = () => client.storage.from(IMAGE_BUCKET).upload(filePath, bytes, { contentType, upsert: true });
+  let res = await upload();
+  if (res.error && /not found/i.test(res.error.message)) {
+    await client.storage.createBucket(IMAGE_BUCKET, { public: true });
+    res = await upload();
+  }
+  if (res.error) throw new Error(`Supabase Storage: ${res.error.message}`);
+  return client.storage.from(IMAGE_BUCKET).getPublicUrl(filePath).data.publicUrl;
+}
+
 /** Cached value with a time-to-live, kept in the "cache" table. */
 export async function cached<T>(key: string, ttlMinutes: number, load: () => Promise<T>): Promise<T> {
   const s = store();

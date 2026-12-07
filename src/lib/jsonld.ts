@@ -52,6 +52,13 @@ export function buildJsonLd(post: PostRow, opts: { authorName: string; refs?: Sc
     },
   };
   if (projects.length) article.mentions = projects.map((p) => ({ "@type": "CreativeWork", "@id": p, url: p }));
+  // Featured image first (Google uses it in results), then the in-body images.
+  const images = (post.images?.items ?? [])
+    .filter((i) => i.status === "ready" && i.src?.startsWith("https://"))
+    .sort((a, b) => Number(b.role === "featured") - Number(a.role === "featured"))
+    .slice(0, 6);
+  if (images.length)
+    article.image = images.map((i) => ({ "@type": "ImageObject", url: i.src, width: i.width, height: i.height, caption: i.alt, ...(i.credit && i.credit.source !== "Diagram" ? { creditText: `${i.credit.name} / ${i.credit.source}` } : {}) }));
   if (post.published_at) {
     article.datePublished = post.published_at;
     article.dateModified = post.published_at;

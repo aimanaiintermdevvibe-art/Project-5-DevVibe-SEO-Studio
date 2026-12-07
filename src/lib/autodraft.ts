@@ -10,6 +10,7 @@ import { siteIndex } from "@/lib/site";
 import { serpEnabled, serpUsage } from "@/lib/sources/serpapi";
 import { storedKeywords } from "@/lib/keywords";
 import { applyBrief, applyCompetitors, applyDraft, applyRevision, AUTO_ACTOR, createPost } from "@/lib/posts";
+import { applyImages } from "@/lib/images";
 import { notify, WRITERS } from "@/lib/notify";
 import { HOT_THRESHOLD } from "@/lib/scan";
 import type { KeywordRow, PostRow, TrendRow } from "@/lib/db/types";
@@ -154,11 +155,22 @@ export async function autoDraftService(slug: string, trigger: string): Promise<A
       post = drafted;
     }
 
+    // Featured and in-body images (only relevant ones; spots without a clear match are left for a person).
+    let imagesNote = "";
+    try {
+      const im = await applyImages(post, AUTO_ACTOR);
+      post = im.post;
+      quality = im.post.quality ?? quality;
+      imagesNote = ` ${im.ready} image(s) added${im.missing ? `, ${im.missing} to add by hand` : ""}.`;
+    } catch (err) {
+      imagesNote = ` Images not added: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`;
+    }
+
     const audience = getAudience(post.audience)!;
     await notify({
       type: "auto-draft",
       title: `New AI draft to edit: ${post.title ?? post.topic}`,
-      body: `${targetLabel(post.service, post.sub_service)} · ${audience.name} · quality ${quality.score}/100${quality.passed ? "" : " (fix the red items)"}. Add proof, check facts, then send it for approval.`,
+      body: `${targetLabel(post.service, post.sub_service)} · ${audience.name} · quality ${quality.score}/100${quality.passed ? "" : " (fix the red items)"}.${imagesNote} Add proof, check facts, then send it for approval.`,
       link: `/posts/${post.id}#draft`,
       post_id: post.id,
       roles: WRITERS,

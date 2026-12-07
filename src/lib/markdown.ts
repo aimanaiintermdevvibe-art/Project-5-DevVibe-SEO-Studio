@@ -1,5 +1,6 @@
 import { marked } from "marked";
 import sanitizeHtml from "sanitize-html";
+import type { PostImage } from "@/lib/db/types";
 
 /** [[PROOF: ...]] = place for a real DevVibe result. [[VERIFY: ...]] = a fact a person must check. */
 export const MARKER_RE = /\[\[(PROOF|VERIFY)\s*:?\s*([^\]]*)\]\]/g;
@@ -21,10 +22,78 @@ export function slugify(s: string): string {
 }
 
 const SANITIZE: sanitizeHtml.IOptions = {
-  allowedTags: [...sanitizeHtml.defaults.allowedTags, "h1", "h2", "img", "mark"],
-  allowedAttributes: { a: ["href", "title", "target", "rel"], img: ["src", "alt", "title"], mark: ["class"], h2: ["id"], h3: ["id"], h4: ["id"] },
+  allowedTags: [...sanitizeHtml.defaults.allowedTags, "h1", "h2", "img", "mark", "figure", "figcaption"],
+  allowedAttributes: {
+    a: ["href", "title", "target", "rel"],
+    img: ["src", "alt", "title", "width", "height", "loading", "decoding"],
+    mark: ["class"],
+    figure: ["class"],
+    div: ["class"],
+    h2: ["id"],
+    h3: ["id"],
+    h4: ["id"],
+  },
   allowedSchemes: ["http", "https", "mailto", "tel"],
 };
+
+/* ------------------------------ images ------------------------------ */
+
+const normHeading = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** One image as an HTML figure (alt text, size, lazy loading, caption with the photo credit). */
+export function figureHtml(img: PostImage, opts: { lazy?: boolean; baseUrl?: string } = {}): string {
+  // Diagrams are served by the app (/api/diagram/…): exported HTML needs the full address.
+  const src = img.src?.startsWith("/") && opts.baseUrl ? `${opts.baseUrl}${img.src}` : (img.src ?? "");
+  // Attribution in the format each source asks for (Unsplash requires it with the API; Pixabay appreciates it).
+  const link = (href: string | undefined, text: string) => (href ? `<a href="${escapeHtml(href)}" rel="nofollow noopener" target="_blank">${escapeHtml(text)}</a>` : escapeHtml(text));
+  const credit =
+    img.credit?.source === "Unsplash"
+      ? ` Photo by ${link(img.credit.url, img.credit.name)} on ${link(img.credit.photoUrl, "Unsplash")}`
+      : img.credit?.source === "Pixabay"
+        ? ` Image by ${link(img.credit.url, img.credit.name)} from ${link(img.credit.photoUrl, "Pixabay")}`
+        : "";
+  const caption = img.caption || credit ? `<figcaption>${escapeHtml(img.caption ?? "")}${img.caption && credit ? " ·" : ""}${credit}</figcaption>` : "";
+  const size = img.width && img.height ? ` width="${img.width}" height="${img.height}"` : "";
+  return `<figure class="post-img"><img src="${escapeHtml(src)}" alt="${escapeHtml(img.alt)}"${size}${opts.lazy === false ? "" : ' loading="lazy" decoding="async"'}>${caption}</figure>`;
+}
+
+/**
+ * Places the in-body images into the markdown, each after the first paragraph under its H2 (matched by
+ * heading text, then by position if the heading was edited). `preview` also shows a box for every image a
+ * person still has to add; `export` leaves those out.
+ */
+export function insertImages(md: string, items: PostImage[] | undefined, mode: "preview" | "export", baseUrl?: string): string {
+  const inline = (items ?? []).filter((i) => i.role === "inline" && (i.status === "ready" || mode === "preview"));
+  if (!inline.length) return md ?? "";
+  const lines = (md ?? "").split("\n");
+  const h2 = lines.map((l, i) => ({ i, text: /^##\s+(.+)$/.exec(l)?.[1]?.trim() })).filter((x): x is { i: number; text: string } => !!x.text);
+  const inserts = new Map<number, string[]>();
+  for (const img of inline) {
+    const target = h2.find((h) => img.after && normHeading(h.text) === normHeading(img.after)) ?? (img.afterIndex ? h2[img.afterIndex - 1] : undefined);
+    if (!target) continue;
+    // After the first block under the heading (a paragraph, list or table).
+    let j = target.i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    while (j < lines.length && lines[j].trim() && !/^#{1,6}\s/.test(lines[j])) j++;
+    const html =
+      img.status === "ready" && img.src
+        ? figureHtml(img, { baseUrl })
+        : `<div class="img-missing"><b>Image needed:</b> ${escapeHtml(img.brief)}</div>`;
+    inserts.set(j, [...(inserts.get(j) ?? []), html]);
+  }
+  const out: string[] = [];
+  lines.forEach((line, i) => {
+    for (const html of inserts.get(i) ?? []) out.push("", html, "");
+    out.push(line);
+  });
+  for (const html of inserts.get(lines.length) ?? []) out.push("", html, "");
+  return out.join("\n");
+}
 
 /** Markdown to safe HTML. `highlight` shows markers in yellow for the editor preview. */
 export function mdToHtml(md: string, opts: { markers?: "highlight" | "strip" } = {}): string {

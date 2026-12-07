@@ -257,6 +257,27 @@ table.t td.num { font-family: var(--mono); white-space: nowrap; }
 .md th, .md td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; }
 .md mark { border-radius: 4px; padding: 1px 4px; font-size: 13px; font-weight: 600; }
 .md mark.marker-proof { background: #fff1b8; color: #6b4e00; }
+.md figure.post-img { margin: 18px 0; }
+.md figure.post-img img { display: block; max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+.md figure.post-img figcaption { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.md .img-missing { margin: 18px 0; padding: 18px; border: 2px dashed var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 13px; background: var(--surface); }
+
+/* ---------- post images panel ---------- */
+.img-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.img-card { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; background: var(--paper); min-width: 0; }
+.img-card.featured { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.img-frame { background: var(--surface); aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; }
+.img-frame img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.img-card.featured .img-frame { aspect-ratio: auto; min-height: 220px; }
+.img-card.featured .img-frame img { object-fit: cover; }
+.img-ph { display: flex; flex-direction: column; gap: 4px; padding: 16px; text-align: center; color: var(--muted); font-size: 12.5px; border: 2px dashed var(--line-strong); border-radius: 8px; margin: 12px; }
+.img-ph b { color: var(--warn); font-size: 13px; }
+.img-meta { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.img-meta .badge { white-space: normal; }
+@media (max-width: 900px) {
+  .img-grid { grid-template-columns: 1fr; }
+  .img-card.featured { grid-template-columns: 1fr; }
+}
 .md mark.marker-verify { background: #ffd9d4; color: #7a1d14; }
 
 pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; max-height: 420px; margin: 0; white-space: pre-wrap; word-break: break-word; }

@@ -198,7 +198,65 @@ export type PostRow = {
   refresh_of?: string | null;
   /** When the in-app "time to publish" alert was sent. */
   reminded_at?: string;
+  /** Featured and in-body images (lib/images.ts). Kept apart from the markdown and placed when rendering. */
+  images?: PostImages | null;
 };
+
+/** Who made the image: the photographer (Unsplash / Pixabay) or the app (diagram). `url` is their page. */
+export type ImageCredit = { name: string; url: string; source: "Unsplash" | "Pixabay" | "Diagram"; photoUrl?: string };
+
+export type ImageCandidate = {
+  src: string;
+  thumb: string;
+  width: number;
+  height: number;
+  credit: ImageCredit;
+  score: number;
+  why: string;
+  /** "unsplash:<id>" / "pixabay:<id>", so one photo is not used twice in a post. */
+  photoId?: string;
+  /** Unsplash: endpoint to call when the photo is used (required by Unsplash). */
+  downloadLocation?: string;
+  /** Pixabay: the image is copied to our storage when chosen (Pixabay does not allow permanent hotlinking). */
+  needsCopy?: boolean;
+};
+
+export type PostImage = {
+  /** "featured" or "img-1", "img-2", … */
+  id: string;
+  role: "featured" | "inline";
+  kind: "photo" | "diagram";
+  /** The H2 the image belongs under (in-body images), and its position as a fallback when the heading is edited. */
+  after?: string;
+  afterIndex?: number;
+  /** What the image must show; every photo is checked against this. */
+  brief: string;
+  /** Stock-photo search phrase. */
+  query: string;
+  /** Diagram spec as JSON (lib/diagram.ts: steps, layers or compare), drawn by the app. */
+  diagram?: string;
+  alt: string;
+  caption?: string;
+  /** SEO file name without extension. */
+  filename: string;
+  /** "missing": nothing relevant was found, a person adds the image (never an off-topic one). */
+  status: "ready" | "missing";
+  src?: string;
+  thumb?: string;
+  width?: number;
+  height?: number;
+  credit?: ImageCredit;
+  /** Relevance 0-10 from the Gemini check. */
+  score?: number;
+  /** Why it was chosen, or why nothing was. */
+  why?: string;
+  /** Source and id of the photo ("unsplash:…"), so one photo is not used twice. */
+  photoId?: string;
+  /** Other photos that also passed the check (for "Swap"). */
+  alternatives?: ImageCandidate[];
+};
+
+export type PostImages = { items: PostImage[]; at: string; note?: string };
 
 export type EventRow = {
   id: string;

@@ -11,8 +11,8 @@ import { getSetting, setSetting } from "@/lib/db";
  * - Counts calls per day (quota resets at midnight Pacific = 13:00 PKT in winter, 12:00 in summer).
  */
 
-/** write = briefs and drafts, fast = quick trend checks, cite = the weekly AI answers check. */
-export type Purpose = "write" | "fast" | "cite";
+/** write = briefs and drafts, fast = quick trend checks, cite = the weekly AI answers check, image = blog image plans and relevance checks. */
+export type Purpose = "write" | "fast" | "cite" | "image";
 
 const globalCache = globalThis as unknown as {
   __geminiModels?: { at: number; write: string[]; fast: string[]; all: string[] };
@@ -74,7 +74,7 @@ export function quotaDay(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
 }
 
-type Usage = { write: number; fast: number; cite?: number; byModel: Record<string, number> };
+type Usage = { write: number; fast: number; cite?: number; image?: number; byModel: Record<string, number> };
 
 export async function getUsage(day = quotaDay()): Promise<Usage> {
   return getSetting<Usage>(`usage:gemini:${day}`, { write: 0, fast: 0, byModel: {} });
@@ -124,7 +124,8 @@ function nextStep(err: unknown, model: string, attempt: number): "retry" | "next
     return "next";
   }
   if (err instanceof ApiError) {
-    if (err.status === 503 || err.status === 500) {
+    // Temporary server problems on Google's side (overloaded, deadline expired): retry once, then the next model.
+    if (err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504) {
       if (attempt === 0) return "retry";
       coolDown(model, 5);
       return "next";
@@ -173,6 +174,8 @@ export async function generateJson<T>(opts: {
   schema: JsonSchema;
   temperature?: number;
   enforceBudget?: boolean;
+  /** Pictures sent with the prompt (e.g. candidate photos to check for relevance). */
+  images?: { mimeType: string; data: string }[];
 }): Promise<{ data: T; model: string }> {
   if (opts.purpose === "write" && opts.enforceBudget !== false) {
     const usage = await getUsage();
@@ -184,7 +187,9 @@ export async function generateJson<T>(opts: {
   }
   const ai = client();
   const { write, fast } = await discoverModels();
-  const candidates = readyFirst(opts.purpose === "write" ? write : fast).slice(0, 4);
+  // Image work is small but must not fail when the Lite models are overloaded: it may also use the Flash models.
+  const pool = opts.purpose === "write" ? write : opts.purpose === "image" ? [...new Set([...fast, ...write])] : fast;
+  const candidates = readyFirst(pool).slice(0, opts.purpose === "image" ? 6 : 4);
   if (!candidates.length) throw new AiError("No Gemini Flash model is available for this API key.");
 
   let lastError: unknown;
@@ -193,7 +198,9 @@ export async function generateJson<T>(opts: {
       try {
         const res = await ai.models.generateContent({
           model,
-          contents: opts.prompt,
+          contents: opts.images?.length
+            ? [{ role: "user", parts: [...opts.images.map((img) => ({ inlineData: img })), { text: opts.prompt }] }]
+            : opts.prompt,
           config: {
             systemInstruction: opts.system,
             responseMimeType: "application/json",

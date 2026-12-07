@@ -6,7 +6,7 @@ import { getPost, canEdit, STEPS, stepIndex } from "@/lib/posts";
 import { getAudience, busyHoursPkt, nextSlot, slotLabel, TIER_LABEL } from "@/lib/audiences";
 import { getService, getSub, targetLabel } from "@/lib/taxonomy";
 import { getCompany, readiness } from "@/lib/settings";
-import { mdToHtml, tagContactLinks } from "@/lib/markdown";
+import { figureHtml, insertImages, mdToHtml, tagContactLinks } from "@/lib/markdown";
 import { buildJsonLd, jsonLdScript, type SchemaRefs } from "@/lib/jsonld";
 import { schemaRefs } from "@/lib/seofile";
 import { env } from "@/lib/env";
@@ -15,24 +15,30 @@ import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { CopyButton } from "@/components/CopyButton";
 import { DraftEditor } from "@/components/DraftEditor";
+import { ImageDownload } from "@/components/ImageDownload";
 import { fmtDate, KindBadge, PageHead, safeHref, Score, ScoreParts, StatusBadge } from "@/components/ui";
 import {
   archiveAction,
   competitorsAction,
   decideAction,
+  findImagesAction,
   generateBriefAction,
   generateDraftAction,
   manualBriefAction,
   manualDraftAction,
   markPublishedAction,
+  removeImageAction,
   reopenAction,
   reviseAction,
   saveBriefAction,
   saveDraftAction,
+  saveImageAction,
   saveSeoAction,
   submitForApprovalAction,
+  swapImageAction,
+  ownImageAction,
 } from "@/app/actions";
-import type { PostRow, SafeUser } from "@/lib/db/types";
+import type { PostImage, PostRow, SafeUser } from "@/lib/db/types";
 
 export const metadata: Metadata = { title: "Post" };
 
@@ -125,6 +131,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
           <BriefSection post={post} editable={editable} noAi={noAi} ranges={company.budgetRanges} />
           <CompetitorSection post={post} editable={editable} />
           <DraftSection post={post} editable={editable} noAi={noAi} />
+          <ImagesSection post={post} editable={editable} noAi={noAi} />
           <QualitySection post={post} />
           <SeoSection post={post} editable={editable} authorName={post.review?.submitted_by ?? user.name} refs={schemaRefs(company.oldSchema)} />
           <ApprovalSection post={post} user={user} editable={editable} />
@@ -506,7 +513,7 @@ function DraftSection({ post, editable, noAi }: { post: PostRow; editable: boole
           <DraftEditor
             postId={post.id}
             markdown={post.draft_md ?? ""}
-            previewHtml={mdToHtml(post.draft_md ?? "", { markers: "highlight" })}
+            previewHtml={previewWithImages(post)}
             editable={editable}
             action={saveDraftAction}
           />
@@ -537,12 +544,161 @@ function DraftSection({ post, editable, noAi }: { post: PostRow; editable: boole
   );
 }
 
-/* ------------------------------ 4. Quality ------------------------------ */
+/** The draft preview with the featured image on top and the in-body images where they will appear. */
+function previewWithImages(post: PostRow): string {
+  const items = post.images?.items;
+  const featured = items?.find((i) => i.role === "featured" && i.status === "ready" && i.src);
+  const md = insertImages(post.draft_md ?? "", items, "preview");
+  return mdToHtml(featured ? `${figureHtml(featured, { lazy: false })}\n\n${md}` : md, { markers: "highlight" });
+}
+
+/* ------------------------------ 4. Images ------------------------------ */
+
+function ImagesSection({ post, editable, noAi }: { post: PostRow; editable: boolean; noAi: boolean }) {
+  const items = post.images?.items ?? [];
+  const ready = items.filter((i) => i.status === "ready").length;
+  return (
+    <Section id="images" num={4} title="Images" hint={items.length ? `${ready} of ${items.length} ready · ${fmtDate(post.images!.at)}` : "Featured image + 3–5 in the body"}>
+      {!post.draft_md ? (
+        <div className="empty">Images are chosen after the draft is written.</div>
+      ) : (
+        <>
+          <p className="small muted">
+            A featured image and about one image per 400 words, each under the heading it illustrates. Photos come from Unsplash and Pixabay (free) and are used only when Gemini rates
+            them a clear match (8/10 or better). Processes and architectures become diagrams drawn from the post itself. Spots with no clear match stay empty for you: an off-topic image is
+            never added.
+          </p>
+          {post.images?.note ? <div className="notice warn small">{post.images.note}</div> : null}
+          {items.length ? (
+            <div className="img-grid">
+              {items.map((img) => (
+                <ImageCard key={img.id} img={img} postId={post.id} editable={editable} />
+              ))}
+            </div>
+          ) : null}
+          {editable ? (
+            <ActionForm action={findImagesAction} className="row">
+              <input type="hidden" name="postId" value={post.id} />
+              <SubmitButton className={items.length ? "btn secondary sm" : "btn"} pending="Finding relevant images (about a minute)…" disabled={noAi} confirm={items.length ? "Replace all images with a new set?" : undefined}>
+                {items.length ? "Find images again" : "Find images"}
+              </SubmitButton>
+            </ActionForm>
+          ) : null}
+        </>
+      )}
+    </Section>
+  );
+}
+
+function ImageCard({ img, postId, editable }: { img: PostImage; postId: string; editable: boolean }) {
+  const ready = img.status === "ready" && !!img.thumb;
+  return (
+    <div className={`img-card${img.role === "featured" ? " featured" : ""}`}>
+      <div className="img-frame">
+        {ready ? (
+          // eslint-disable-next-line @next/next/no-img-element -- remote stock photos and diagrams, shown as-is
+          <img src={img.thumb} alt={img.alt} loading="lazy" />
+        ) : (
+          <div className="img-ph">
+            <b>Image needed</b>
+            <span>{img.brief}</span>
+          </div>
+        )}
+      </div>
+      <div className="img-meta">
+        <div className="tags">
+          <span className="badge accent">{img.role === "featured" ? "Featured image" : `After: ${img.after ?? "a section"}`}</span>
+          <span className="badge">{img.kind === "diagram" ? "Diagram" : "Photo"}</span>
+          {ready && img.score !== undefined ? <span className="badge good">Match {img.score}/10</span> : null}
+          {!ready ? <span className="badge warn">Add by hand</span> : null}
+        </div>
+        <span className="small">
+          <span className="muted">Must show:</span> {img.brief}
+        </span>
+        {img.why ? <span className="small faint">{img.why}</span> : null}
+        {img.credit && img.credit.source !== "Diagram" ? (
+          <span className="small faint">
+            {img.credit.source === "Unsplash" ? "Photo by" : "Image by"}{" "}
+            <a href={safeHref(img.credit.url)} target="_blank" rel="noreferrer">
+              {img.credit.name}
+            </a>{" "}
+            {img.credit.source === "Unsplash" ? "on" : "from"}{" "}
+            <a href={safeHref(img.credit.photoUrl)} target="_blank" rel="noreferrer">
+              {img.credit.source}
+            </a>
+          </span>
+        ) : null}
+        {editable ? (
+          <ActionForm action={saveImageAction} className="stack tight">
+            <input type="hidden" name="postId" value={postId} />
+            <input type="hidden" name="imageId" value={img.id} />
+            <label className="field">
+              Alt text <span className="help">max 125 characters</span>
+              <input name="alt" defaultValue={img.alt} maxLength={125} required />
+            </label>
+            <div className="grid two">
+              <label className="field">
+                Caption
+                <input name="caption" defaultValue={img.caption} maxLength={120} />
+              </label>
+              <label className="field">
+                File name
+                <input name="filename" defaultValue={img.filename} />
+              </label>
+            </div>
+            <div className="row">
+              <SubmitButton className="btn secondary sm" pending="Saving…">
+                Save text
+              </SubmitButton>
+            </div>
+          </ActionForm>
+        ) : (
+          <span className="small">
+            <span className="muted">Alt:</span> {img.alt}
+          </span>
+        )}
+        <div className="row">
+          {ready ? <ImageDownload kind={img.kind} href={`/api/posts/${postId}/images/${img.id}`} svgUrl={img.kind === "diagram" ? img.src : undefined} filename={img.filename} /> : null}
+          {editable && ready && img.alternatives?.length ? (
+            <ActionForm action={swapImageAction}>
+              <input type="hidden" name="postId" value={postId} />
+              <input type="hidden" name="imageId" value={img.id} />
+              <SubmitButton className="btn ghost sm" pending="Swapping…">
+                Swap ({img.alternatives.length} more)
+              </SubmitButton>
+            </ActionForm>
+          ) : null}
+          {editable && ready ? (
+            <ActionForm action={removeImageAction}>
+              <input type="hidden" name="postId" value={postId} />
+              <input type="hidden" name="imageId" value={img.id} />
+              <SubmitButton className="btn ghost sm" pending="Removing…" confirm="Remove this image?">
+                Remove
+              </SubmitButton>
+            </ActionForm>
+          ) : null}
+        </div>
+        {editable && !ready ? (
+          <ActionForm action={ownImageAction} className="row">
+            <input type="hidden" name="postId" value={postId} />
+            <input type="hidden" name="imageId" value={img.id} />
+            <input name="url" type="url" placeholder="https://… link to your image" style={{ flex: 1, minWidth: 200 }} />
+            <SubmitButton className="btn secondary sm" pending="Adding…">
+              Use this image
+            </SubmitButton>
+          </ActionForm>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ 5. Quality ------------------------------ */
 
 function QualitySection({ post }: { post: PostRow }) {
   const q = post.quality;
   return (
-    <Section id="quality" num={4} title="Quality gate" hint={q ? `${q.words} words · checked ${fmtDate(q.checked_at)}` : "Runs after every save"}>
+    <Section id="quality" num={5} title="Quality gate" hint={q ? `${q.words} words · checked ${fmtDate(q.checked_at)}` : "Runs after every save"}>
       {q ? (
         <>
           <div className={`notice ${q.passed ? "good" : "bad"} small`}>
@@ -566,13 +722,13 @@ function QualitySection({ post }: { post: PostRow }) {
   );
 }
 
-/* ------------------------------ 5. SEO & schema ------------------------------ */
+/* ------------------------------ 6. SEO & schema ------------------------------ */
 
 function SeoSection({ post, editable, authorName, refs }: { post: PostRow; editable: boolean; authorName: string; refs: SchemaRefs }) {
   if (!post.brief) return null;
   const jsonld = jsonLdScript(buildJsonLd(post, { authorName, refs, budgetRange: post.budget_range ?? post.brief.budget_range }));
   return (
-    <Section id="seo" num={5} title="SEO fields, JSON-LD and LinkedIn" hint="Structured data matches the site's existing graph">
+    <Section id="seo" num={6} title="SEO fields, JSON-LD and LinkedIn" hint="Structured data matches the site's existing graph">
       <ActionForm action={saveSeoAction} className="stack">
         <input type="hidden" name="postId" value={post.id} />
         <div className="grid two">
@@ -626,7 +782,7 @@ function SeoSection({ post, editable, authorName, refs }: { post: PostRow; edita
   );
 }
 
-/* ------------------------------ 6. Approval ------------------------------ */
+/* ------------------------------ 7. Approval ------------------------------ */
 
 function ApprovalSection({ post, user, editable }: { post: PostRow; user: SafeUser; editable: boolean }) {
   const q = post.quality;
@@ -637,7 +793,7 @@ function ApprovalSection({ post, user, editable }: { post: PostRow; user: SafeUs
     { ok: !!q && q.verifyMarkers === 0, text: "Facts checked (no [[VERIFY]] left)" },
   ];
   return (
-    <Section id="approval" num={6} title="Approval" hint="A person approves every post; approvers get an alert in the app">
+    <Section id="approval" num={7} title="Approval" hint="A person approves every post; approvers get an alert in the app">
       {editable ? (
         <ActionForm action={submitForApprovalAction} className="stack">
           <input type="hidden" name="postId" value={post.id} />
@@ -698,19 +854,20 @@ function ApprovalSection({ post, user, editable }: { post: PostRow; user: SafeUs
   );
 }
 
-/* ------------------------------ 7. Publish ------------------------------ */
+/* ------------------------------ 8. Publish ------------------------------ */
 
 function PublishSection({ post, ready, missing, contactUrls }: { post: PostRow; ready: boolean; missing: number; contactUrls: string[] }) {
   if (post.status !== "approved" && post.status !== "published") {
     return (
-      <Section id="publish" num={7} title="Publish">
+      <Section id="publish" num={8} title="Publish">
         <div className="empty">Available after approval.</div>
       </Section>
     );
   }
-  const html = mdToHtml(tagContactLinks(post.draft_md ?? "", post.slug ?? "", contactUrls), { markers: "strip" });
+  const html = mdToHtml(insertImages(tagContactLinks(post.draft_md ?? "", post.slug ?? "", contactUrls), post.images?.items, "export", env.appUrl), { markers: "strip" });
+  const readyImages = (post.images?.items ?? []).filter((i) => i.status === "ready");
   return (
-    <Section id="publish" num={7} title="Publish" hint={post.slot ? `When: ${post.slot.label}` : undefined}>
+    <Section id="publish" num={8} title="Publish" hint={post.slot ? `When: ${post.slot.label}` : undefined}>
       {post.status === "published" ? (
         <div className="stack">
           <div className="notice good small">
@@ -742,6 +899,12 @@ function PublishSection({ post, ready, missing, contactUrls }: { post: PostRow; 
             WordPress isn&apos;t connected yet (that comes after testing), so a person publishes: paste the HTML into {post.refresh_of ? "the existing post" : "a new post"}, set the SEO title, meta
             description and slug in Rank Math, and add the JSON-LD. Contact links carry UTM tags so leads show which blog they came from.
           </p>
+          {readyImages.length ? (
+            <p className="small muted">
+              Images: download each one in the <a href="#images">Images</a> section (SEO file names), upload them to the WordPress media library with their alt text, set the featured image, and
+              swap the image links in the HTML for the WordPress ones. Keep the photo credit in the caption (Unsplash asks for it), and host the images on devvibe.com: it is better for SEO than linking to the source.
+            </p>
+          ) : null}
           <div className="row">
             <a className="btn secondary" href={`/api/posts/${post.id}/export`}>
               Download HTML file

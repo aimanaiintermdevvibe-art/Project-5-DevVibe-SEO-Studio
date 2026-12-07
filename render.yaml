@@ -23,6 +23,10 @@ services:
         sync: false
       - key: GITHUB_TOKEN
         sync: false
+      - key: UNSPLASH_ACCESS_KEY
+        sync: false
+      - key: PIXABAY_API_KEY
+        sync: false
       - key: GSC_SITE_URL
         sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_EMAIL

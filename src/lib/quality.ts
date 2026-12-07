@@ -21,7 +21,7 @@ function check(id: string, label: string, status: QualityCheck["status"], detail
 }
 
 /** Automatic quality gate. Blocking failures must be fixed before the post can go for approval. */
-export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_description" | "slug" | "primary_keyword" | "draft_md">, ctx: QualityContext): QualityReport {
+export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_description" | "slug" | "primary_keyword" | "draft_md" | "images">, ctx: QualityContext): QualityReport {
   const md = post.draft_md ?? "";
   const text = plainText(md);
   const lower = normalize(text);
@@ -166,6 +166,20 @@ export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_de
     avg > 26 || longParas > 2
       ? check("readability", "Easy to read", "warn", `Average sentence ${avg} words; ${longParas} very long paragraph(s). Shorter is easier to scan.`)
       : check("readability", "Easy to read", "pass", `Average sentence ${avg} words.`),
+  );
+
+  // Images: a featured image and about one in-body image per 400 words, all with alt text (a warning, never blocking).
+  const imgs = post.images?.items ?? [];
+  const expected = Math.max(2, Math.min(5, Math.round(words / 400)));
+  const featured = imgs.some((i) => i.role === "featured" && i.status === "ready");
+  const inlineReady = imgs.filter((i) => i.role === "inline" && i.status === "ready").length;
+  const noAlt = imgs.filter((i) => i.status === "ready" && !i.alt?.trim()).length;
+  checks.push(
+    !imgs.length
+      ? check("images", "Images", "warn", `No images yet. Use “Find images” to add a featured image and ${expected} in the body.`)
+      : !featured || inlineReady < expected - 1 || noAlt
+        ? check("images", "Images", "warn", `${featured ? "Featured image set" : "No featured image yet"}; ${inlineReady} of ${expected} body images${noAlt ? `; ${noAlt} without alt text` : ""}. Add the missing ones in the Images section.`)
+        : check("images", "Images", "pass", `Featured image + ${inlineReady} body images, all with alt text.`),
   );
 
   // Leftovers

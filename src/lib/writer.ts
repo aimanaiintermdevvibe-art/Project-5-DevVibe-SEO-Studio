@@ -197,6 +197,7 @@ function rules(c: Ctx, post: PostRow): string {
   } Never invent client names or results.
 - For any statistic or claim that needs a source, write it with [[VERIFY: claim and suggested source]] right after it. Only cite external sources you are sure exist, as markdown links.
 - End with "## FAQs" containing 4-5 questions as ### headings with 2-4 sentence answers.
+- No ASCII-art diagrams or text drawings in code blocks: describe processes in words, numbered steps or a table. The app adds real images and diagrams afterwards.
 - Length: 1,600-2,300 words.
 - Never use these phrases: ${CLICHES.slice(0, 20).join("; ")}.
 - No fluff, no hype, no emojis.`;

@@ -43,6 +43,18 @@ export const env = {
   get serpApiMonthlyLimit() {
     return Number(read("SERPAPI_MONTHLY_LIMIT") ?? 250);
   },
+  /** Unsplash (free) for blog photos: https://unsplash.com/developers → New Application → Access Key. */
+  get unsplashKey() {
+    return read("UNSPLASH_ACCESS_KEY");
+  },
+  /** Pixabay (free) for blog photos: https://pixabay.com/api/docs/ (key shown when signed in). */
+  get pixabayKey() {
+    return read("PIXABAY_API_KEY");
+  },
+  /** Max Gemini image checks a day (image plan + relevance checks of candidate photos). */
+  get geminiImageChecksPerDay() {
+    return Number(read("GEMINI_IMAGE_CHECKS_PER_DAY") ?? 60);
+  },
   get githubToken() {
     return read("GITHUB_TOKEN");
   },
@@ -82,6 +94,8 @@ export function keyStatus(): KeyStatus[] {
     { key: "GEMINI_API_KEY", label: "Gemini API key", set: !!env.geminiKey, required: true, note: "Writes briefs and drafts (free AI Studio key)." },
     { key: "SUPABASE_URL + SUPABASE_SECRET_KEY", label: "Supabase database", set: !!(env.supabaseUrl && env.supabaseKey), required: true, note: "Without it, data is kept in a local file (fine on your PC, lost on Render restarts)." },
     { key: "SERPAPI_KEY", label: "SerpApi (competitors)", set: !!env.serpApiKey, required: false, note: "Finds who ranks for a keyword, reads Google AI Mode answers (AI answers page) and Google search interest for the dashboard. 250 free searches a month." },
+    { key: "UNSPLASH_ACCESS_KEY", label: "Unsplash (blog photos)", set: !!env.unsplashKey, required: false, note: "Free stock photos for featured and in-body images (50 searches an hour). Every photo is checked for relevance by Gemini." },
+    { key: "PIXABAY_API_KEY", label: "Pixabay (blog photos)", set: !!env.pixabayKey, required: false, note: "Second free photo source and backup when Unsplash is busy. Chosen photos are copied to Supabase storage. Without any photo key, posts get diagrams only." },
     {
       key: "GSC_SITE_URL + GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY",
       label: "Google Search Console",

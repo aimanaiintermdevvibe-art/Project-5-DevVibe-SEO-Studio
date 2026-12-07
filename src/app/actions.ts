@@ -22,10 +22,11 @@ import { upsertKeywords } from "@/lib/keywords";
 import { parseSeoFile } from "@/lib/seofile";
 import { gscStatus } from "@/lib/gsc";
 import { slugify } from "@/lib/markdown";
+import { applyImages, swapImage } from "@/lib/images";
 import { geminiStatus } from "@/lib/gemini";
 import { env } from "@/lib/env";
 import type { ActionState } from "@/components/ActionForm";
-import type { KeywordRow, LeadChannel, LeadRow, Opportunity, PostRow, Role, SafeUser, SourceType, TrendRow, UserRow } from "@/lib/db/types";
+import type { KeywordRow, LeadChannel, LeadRow, Opportunity, PostImages, PostRow, Role, SafeUser, SourceType, TrendRow, UserRow } from "@/lib/db/types";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -352,8 +353,95 @@ export async function competitorsAction(_: ActionState, fd: FormData): Promise<A
 export async function generateDraftAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return attempt(async () => {
     const user = await requireUser();
-    const { quality, model } = await applyDraft(await loadEditable(s(fd, "postId")), user);
-    return `Draft ready (${model}). Quality score ${quality.score}/100${quality.passed ? "" : " (fix the red items)"}.`;
+    const { post, quality, model } = await applyDraft(await loadEditable(s(fd, "postId")), user);
+    imagesInBackground(user, post.id);
+    return `Draft ready (${model}). Quality score ${quality.score}/100${quality.passed ? "" : " (fix the red items)"}. Images are being chosen in the background (about a minute).`;
+  });
+}
+
+/* ================================ images ================================ */
+
+/** Finds the post's images after the response and alerts the person when they are ready. */
+function imagesInBackground(user: SafeUser, postId: string) {
+  inBackground(user, "Finding images", async () => {
+    const post = await getPost(postId);
+    if (!post?.draft_md) return;
+    const r = await applyImages(post, user);
+    await notify({
+      type: "auto-draft",
+      title: `Images ready: ${post.title ?? post.topic}`,
+      body: `${r.ready} image(s) added${r.missing ? `, ${r.missing} left for you (nothing relevant was found)` : ""}. Check them in the Images section.`,
+      link: `/posts/${post.id}#images`,
+      post_id: post.id,
+      users: [user.id],
+      tone: r.missing ? "info" : "good",
+    });
+  });
+}
+
+async function updateImages(postId: string, user: SafeUser, action: string, fn: (images: PostImages) => PostImages): Promise<PostRow> {
+  const post = await loadEditable(postId);
+  if (!post.images) throw new Error("No images yet. Use “Find images” first.");
+  const next = await savePost(post.id, { images: fn(post.images), history: [...post.history.slice(-60), historyItem(user, action)] });
+  return savePost(post.id, { quality: await checkQuality(next) });
+}
+
+export async function findImagesAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const r = await applyImages(await loadEditable(s(fd, "postId")), user);
+    return `${r.ready} relevant image(s) added${r.missing ? `; ${r.missing} spot(s) left for you because nothing clearly matched` : ""}.`;
+  });
+}
+
+export async function saveImageAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const id = s(fd, "imageId");
+    const alt = s(fd, "alt").slice(0, 125);
+    if (!alt) throw new Error("Alt text is required (it describes the image for screen readers and Google).");
+    await updateImages(s(fd, "postId"), user, "Image text edited", (im) => ({
+      ...im,
+      items: im.items.map((i) => (i.id === id ? { ...i, alt, caption: s(fd, "caption").slice(0, 120) || undefined, filename: slugify(s(fd, "filename") || i.filename) || i.filename } : i)),
+    }));
+    return "Saved.";
+  });
+}
+
+export async function swapImageAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    if (!post.images) throw new Error("No images yet. Use “Find images” first.");
+    const swapped = await swapImage(post, s(fd, "imageId"));
+    await updateImages(post.id, user, "Image swapped", () => swapped);
+    return "Swapped to the next photo that passed the relevance check.";
+  });
+}
+
+export async function removeImageAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const id = s(fd, "imageId");
+    await updateImages(s(fd, "postId"), user, "Image removed", (im) => ({
+      ...im,
+      items: im.items.map((i) => (i.id === id ? { ...i, status: "missing", src: undefined, thumb: undefined, credit: undefined, score: undefined, why: `Removed by ${user.name}.` } : i)),
+    }));
+    return "Removed. The spot stays as a reminder; add your own image or use “Find images” again.";
+  });
+}
+
+export async function ownImageAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const id = s(fd, "imageId");
+    const url = s(fd, "url");
+    if (!/^https:\/\/\S+$/i.test(url)) throw new Error("Paste an https:// link to the image (for example from the WordPress media library).");
+    await updateImages(s(fd, "postId"), user, "Own image added", (im) => ({
+      ...im,
+      items: im.items.map((i) => (i.id === id ? { ...i, status: "ready", src: url, thumb: url, width: undefined, height: undefined, credit: undefined, score: undefined, alternatives: [], why: `Added by ${user.name}.` } : i)),
+    }));
+    return "Image added.";
   });
 }
 
