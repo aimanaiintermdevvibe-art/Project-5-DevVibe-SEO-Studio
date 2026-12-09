@@ -73,15 +73,32 @@ function words(v: unknown): string[] {
   return [];
 }
 
-function serviceFor(name: string): string | undefined {
-  const n = normalize(name);
-  let best: { slug: string; sim: number } | undefined;
+type ServiceNode = { id: string; name: string; serviceTypes: string[] };
+
+const sameUrl = (a: string, b: string) => a.trim().replace(/\/+$/, "").toLowerCase() === b.trim().replace(/\/+$/, "").toLowerCase();
+
+/**
+ * DevVibe service slug -> the file's Service @id. A service's own page (taxonomy schemaId) wins when the
+ * file has it; otherwise the closest Service node by name and serviceType (sub-services), if close enough.
+ */
+function matchServices(nodes: ServiceNode[]): Record<string, string> {
+  const out: Record<string, string> = {};
   for (const s of SERVICES) {
-    const names = [s.name, s.summary, ...s.subs.map((x) => x.name)];
-    const sim = Math.max(...names.map((x) => similarity(x, name)), n.includes(normalize(s.name)) ? 1 : 0);
-    if (!best || sim > best.sim) best = { slug: s.slug, sim };
+    const own = nodes.find((n) => sameUrl(n.id, s.schemaId));
+    if (own) out[s.slug] = own.id;
   }
-  return best && best.sim >= 0.25 ? best.slug : undefined;
+  for (const s of SERVICES) {
+    if (out[s.slug]) continue;
+    const ours = [s.name, ...s.subs.map((x) => x.name)];
+    let best: { id: string; sim: number } | undefined;
+    for (const n of nodes) {
+      const theirs = [n.name, ...n.serviceTypes];
+      const sim = Math.max(...theirs.flatMap((t) => ours.map((o) => similarity(o, t))), normalize(n.name).includes(normalize(s.name)) ? 1 : 0);
+      if (!best || sim > best.sim) best = { id: n.id, sim };
+    }
+    if (best && best.sim >= 0.5) out[s.slug] = best.id;
+  }
+  return out;
 }
 
 /** The @id values new posts should reuse (cached per file text). */
@@ -106,6 +123,7 @@ export function parseSeoFile(raw: string): SeoFileSummary {
   const keywords = new Set<string>();
   const sameAs = new Set<string>();
   const seen = new Set<unknown>();
+  const serviceNodes: ServiceNode[] = [];
 
   const walk = (node: unknown, depth = 0) => {
     if (depth > 12 || node === null || typeof node !== "object" || seen.has(node)) return;
@@ -121,10 +139,7 @@ export function parseSeoFile(raw: string): SeoFileSummary {
       out.orgName = name;
     }
     if (types.includes("WebSite") && id && !out.websiteId) out.websiteId = id;
-    if (types.includes("Service") && id && name) {
-      const slug = serviceFor(name);
-      if (slug && !out.serviceIds[slug]) out.serviceIds[slug] = id;
-    }
+    if (types.includes("Service") && id && name && !serviceNodes.some((n) => n.id === id)) serviceNodes.push({ id, name, serviceTypes: words(o.serviceType) });
     if (types.includes("Person") && name) out.people.push({ name, id, jobTitle: typeof o.jobTitle === "string" ? o.jobTitle : undefined });
     for (const [k, v] of Object.entries(o)) {
       if (k === "sameAs") asList(v).forEach((u) => typeof u === "string" && /^https?:\/\//.test(u) && sameAs.add(u));
@@ -133,6 +148,7 @@ export function parseSeoFile(raw: string): SeoFileSummary {
     }
   };
   docs.forEach((d) => walk(d));
+  out.serviceIds = matchServices(serviceNodes);
 
   out.sameAs = [...sameAs].slice(0, 20);
   out.people = out.people.filter((p, i, a) => a.findIndex((x) => x.name === p.name) === i).slice(0, 20);
