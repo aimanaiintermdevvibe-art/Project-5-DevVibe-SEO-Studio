@@ -874,7 +874,7 @@ export async function saveCaseStudyAction(_: ActionState, fd: FormData): Promise
       url: s(fd, "url"),
     };
     if (!item.title) throw new Error("Give the case study a title.");
-    if (!item.results) throw new Error("Add the results in numbers (e.g. “Downtime down 23% in 6 months”).");
+    if (item.canName && !item.client) throw new Error("Add the client's name, or untick “We may name the client in posts”.");
     if (item.url && !/^https?:\/\//.test(item.url)) throw new Error("The link should start with https://");
     const list = existing ? company.caseStudyList.map((c) => (c.id === item.id ? item : c)) : [...company.caseStudyList, item];
     await saveCompany({ ...company, caseStudyList: list });

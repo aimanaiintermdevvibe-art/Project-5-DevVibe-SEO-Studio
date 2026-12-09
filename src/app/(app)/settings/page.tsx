@@ -84,7 +84,7 @@ function CaseStudyForm({ c, admin }: { c?: CaseStudy; admin: boolean }) {
             <input name="country" defaultValue={c?.country} placeholder="Pakistan" />
           </label>
           <label className="field">
-            Client name
+            Client name (optional)
             <input name="client" defaultValue={c?.client} />
             <label className="check small">
               <input type="checkbox" name="canName" defaultChecked={c?.canName} /> We may name the client in posts
@@ -101,8 +101,8 @@ function CaseStudyForm({ c, admin }: { c?: CaseStudy; admin: boolean }) {
             <textarea name="solution" defaultValue={c?.solution} style={{ minHeight: 70 }} />
           </label>
           <label className="field">
-            Results in numbers
-            <textarea name="results" defaultValue={c?.results} required style={{ minHeight: 70 }} placeholder="Downtime down 23% in 6 months" />
+            Results in numbers (optional)
+            <textarea name="results" defaultValue={c?.results} style={{ minHeight: 70 }} placeholder="Downtime down 23% in 6 months" />
           </label>
         </div>
         {admin ? (
@@ -248,7 +248,7 @@ export default async function SettingsPage() {
                 {cs.problem ? <span>Problem: {cs.problem}</span> : null}
                 {cs.solution ? <span>Solution: {cs.solution}</span> : null}
                 <span>
-                  <b>Results:</b> {cs.results || <span style={{ color: "var(--warn)" }}>missing numbers</span>}
+                  <b>Results:</b> {cs.results || <span className="muted">no numbers yet</span>}
                 </span>
                 {admin ? (
                   <div className="row">

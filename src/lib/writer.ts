@@ -192,7 +192,7 @@ function rules(c: Ctx, post: PostRow): string {
 - Two CTAs: one mid-article (short blockquote-style paragraph) and one at the end, linking to ${c.contactUrl}${c.quickContact !== "none yet" ? ` (you may also mention: ${c.quickContact})` : ""}. ${c.cta}
 - ${
     c.hasCases
-      ? "Use the company's case studies as proof where they fit: their problem, solution and numbers, exactly as given. Name the client only when allowed; otherwise describe them (e.g. \"a logistics company in Texas\"). Where proof is needed and no case study fits, write [[PROOF: what to add]] (1-2 at most)."
+      ? "Use the company's case studies as proof where they fit: their problem, solution and numbers, exactly as given. A case study without results is proof of the work only: never add numbers to it. Name the client only when allowed; otherwise describe them (e.g. \"a logistics company in Texas\"). Where proof is needed and no case study fits, write [[PROOF: what to add]] (1-2 at most)."
       : "Where a real DevVibe result, number, client quote or project detail belongs, write [[PROOF: what to add]]. Add 2-3 of these."
   } Never invent client names or results.
 - For any statistic or claim that needs a source, write it with [[VERIFY: claim and suggested source]] right after it. Only cite external sources you are sure exist, as markdown links.
