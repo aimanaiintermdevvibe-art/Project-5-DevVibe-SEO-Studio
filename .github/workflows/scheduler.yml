@@ -1,16 +1,15 @@
-# Free scheduler for SEO Studio (GitHub Actions).
-# Every 12 hours (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
-#   1. scan: live trends + keyword research for every DevVibe service, in-app alerts, publish reminders
-#   2. loop over every service: auto-draft its best topic (brief + AI draft + quality gate), one request each
-# Every Monday 05:30 UTC (10:30 PKT): site health check, then weekly analytics and learning, then the AI answers check.
+# Free scheduler for SEO Studio (GitHub Actions), started on time by two cron-job.org jobs (Asia/Karachi)
+# that call GitHub's "workflow dispatch" API. GitHub's own schedule is not used: on free accounts it ran
+# 7-13 hours late and sometimes skipped runs.
+#   task=scan   (05:07 and 17:07 PKT, cron "7 5,17 * * *"):
+#     1. live trends + keyword research for every DevVibe service, in-app alerts, publish reminders
+#     2. loop over every service: auto-draft its best topic (brief + AI draft + quality gate), one request each
+#   task=weekly (Monday 10:30 PKT, cron "30 10 * * 1"): site health check, weekly analytics and learning, AI answers check.
 # Add two repository secrets: APP_URL (e.g. https://project-5-devvibe-seo-studio.onrender.com) and CRON_SECRET (same as in Render).
 # The first request also wakes the free Render service if it was sleeping.
 name: scheduler
 
 on:
-  schedule:
-    - cron: "7 */12 * * *"
-    - cron: "30 5 * * 1"
   workflow_dispatch:
     inputs:
       task:
@@ -30,8 +29,7 @@ jobs:
       - name: Pick task
         id: pick
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "task=${{ github.event.inputs.task }}" >> "$GITHUB_OUTPUT";
-          elif [ "${{ github.event.schedule }}" = "30 5 * * 1" ]; then echo "task=weekly" >> "$GITHUB_OUTPUT";
+          if [ "${{ github.event.inputs.task }}" = "weekly" ]; then echo "task=weekly" >> "$GITHUB_OUTPUT";
           else echo "task=scan" >> "$GITHUB_OUTPUT"; fi
 
       - name: Wake the app

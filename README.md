@@ -72,10 +72,12 @@ Your PC and Render use the same Supabase database, so both show the same data. K
 
 `.github/workflows/scheduler.yml` runs:
 
-- **Every 12 hours** (00:07 and 12:07 UTC = 05:07 and 17:07 PKT):
+- **Every 12 hours** (05:07 and 17:07 PKT), `scan`:
   1. `task=scan`: live trends and keyword research for every service, hot-trend alerts, publish reminders.
   2. Then one request per service (`task=draft&service=…`): the best new topic of that service gets a competitor check, brief, AI draft and quality gate (one AI revision if it fails). Writers get an alert in the app.
-- **Every Monday** (05:30 UTC): site health check, then weekly analytics and learning (`task=analytics`), then the AI answers check (`task=citations`).
+- **Every Monday** (10:30 PKT), `weekly`: site health check, then weekly analytics and learning (`task=analytics`), then the AI answers check (`task=citations`).
+
+The workflow is started on time by two free [cron-job.org](https://cron-job.org) jobs. GitHub's own schedule is not used: on free accounts it ran 7-13 hours late and sometimes skipped runs. Cron-job.org makes no Gemini calls; it only tells GitHub to start the workflow.
 
 To turn it on, in the GitHub account that owns the repository:
 
@@ -84,6 +86,13 @@ To turn it on, in the GitHub account that owns the repository:
    - `CRON_SECRET`: the same value as on Render
 2. Open the **Actions** tab (next to Code, Issues, Pull requests). If it is missing, go to Settings → Actions → General → **Allow all actions** → Save.
 3. Test it: Actions → **scheduler** → **Run workflow** → `scan`. It should end with a green tick.
+4. Make a token for cron-job.org: GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token. Repository access: only this repository. Permissions: **Actions: Read and write**.
+5. On cron-job.org (free account, time zone **Asia/Karachi**), create two jobs:
+   - URL (both): `https://api.github.com/repos/<owner>/<repo>/actions/workflows/scheduler.yml/dispatches`
+   - Schedule: custom crontab `7 5,17 * * *` (scan) and `30 10 * * 1` (weekly)
+   - Advanced: method **POST**; headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `Content-Type: application/json`
+   - Body: `{"ref":"main","inputs":{"task":"scan"}}` (scan) and `{"ref":"main","inputs":{"task":"weekly"}}` (weekly)
+   - A successful start shows **204** in the job history. The token expires on the date you chose; make a new one before then and paste it into both jobs.
 
 If one service's draft is slow, the step shows "No answer within 10 minutes" and goes on with the other services (the app may still finish that draft).
 
