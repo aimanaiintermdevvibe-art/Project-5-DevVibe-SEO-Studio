@@ -3,16 +3,17 @@ import { env } from "@/lib/env";
 import { runScan } from "@/lib/scan";
 import { runCrawl } from "@/lib/crawler";
 import { runReminders } from "@/lib/reminders";
-import { autoDraftAll, autoDraftService } from "@/lib/autodraft";
+import { autoDraftAll, autoDraftService, autoImagesService } from "@/lib/autodraft";
 import { runWeeklyAnalytics } from "@/lib/analytics";
 import { runCitationCheck } from "@/lib/citations";
 import { SERVICES } from "@/lib/taxonomy";
 
 /**
  * Scheduler endpoint, called by the free GitHub Actions workflow (.github/workflows/scheduler.yml).
- *   GET /api/cron?task=scan                 -> every 12 hours: trends + keywords for every service, alerts, reminders
- *   GET /api/cron?task=draft&service=<slug> -> right after the scan, once per service: auto-draft its best topic
- *   GET /api/cron?task=drafts               -> all services in one request (manual runs)
+ *   GET /api/cron?task=scan                  -> every 12 hours: trends + keywords for every service, alerts, reminders
+ *   GET /api/cron?task=draft&service=<slug>  -> right after the scan, once per service: auto-draft its best topic
+ *   GET /api/cron?task=images&service=<slug> -> after ALL drafts (drafts first): images for that service's new drafts
+ *   GET /api/cron?task=drafts                -> all services in one request, then their images (manual runs)
  *   GET /api/cron?task=crawl                -> weekly site health check
  *   GET /api/cron?task=analytics            -> weekly analytics and learning (after the crawl)
  *   GET /api/cron?task=citations            -> weekly AI answers check: does Google AI Mode / Gemini name DevVibe?
@@ -48,9 +49,14 @@ export async function GET(req: Request) {
       const r = await runCitationCheck("cron");
       return Response.json({ ok: true, task, summary: r.summary, changes: r.changes, notes: r.notes, ms: r.ms });
     }
-    if (task === "draft") {
+    if (task === "draft" || task === "images") {
       const service = params.get("service") ?? "";
       if (!SERVICES.some((s) => s.slug === service)) return Response.json({ ok: false, task, error: "Unknown service" }, { status: 400 });
+      if (task === "images") {
+        // Optional "hours" (1-168) widens the window for a one-off catch-up; the scheduler uses the default.
+        const hours = Math.min(168, Math.max(1, Number(params.get("hours")) || 36));
+        return Response.json({ ok: true, task, result: await autoImagesService(service, 2, hours) });
+      }
       return Response.json({ ok: true, task, result: await autoDraftService(service, "12-hour loop") });
     }
     if (task === "drafts") return Response.json({ ok: true, task, results: await autoDraftAll("manual scheduler run") });

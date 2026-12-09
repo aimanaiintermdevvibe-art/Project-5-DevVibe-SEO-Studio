@@ -15,7 +15,7 @@ import { getSetting, setSetting } from "@/lib/db";
 export type Purpose = "write" | "fast" | "cite" | "image" | "import";
 
 const globalCache = globalThis as unknown as {
-  __geminiModels?: { at: number; write: string[]; fast: string[]; all: string[] };
+  __geminiModels?: { at: number; write: string[]; fast: string[]; lite: string[]; all: string[] };
 };
 
 function client(): GoogleGenAI {
@@ -58,8 +58,16 @@ export async function discoverModels(force = false) {
   const lite = rank(all, true);
   const aliases = ["gemini-flash-latest", "gemini-flash-lite-latest"].filter((a) => all.includes(a));
   const write = unique([env.geminiModel, ...flash.slice(0, 3), ...aliases, ...lite.slice(0, 1)]);
-  const fast = unique([env.geminiFastModel, ...lite.slice(0, 2), ...aliases.reverse(), ...flash.slice(0, 1)]);
-  const result = { at: Date.now(), write, fast, all };
+  const fast = unique([env.geminiFastModel, ...lite.slice(0, 2), ...[...aliases].reverse(), ...flash.slice(0, 1)]);
+  // Flash-Lite only (images): never the Flash models that write the drafts. The newest Flash-Lite is the
+  // drafts' last fallback when Flash is busy, so images try the other Flash-Lite models first.
+  const liteOnly = unique([
+    env.geminiFastModel && /lite/i.test(env.geminiFastModel) ? env.geminiFastModel : undefined,
+    ...lite.slice(1, 4),
+    ...lite.slice(0, 1),
+    ...aliases.filter((a) => a.includes("lite")),
+  ]);
+  const result = { at: Date.now(), write, fast, lite: liteOnly, all };
   globalCache.__geminiModels = result;
   return result;
 }
@@ -185,11 +193,16 @@ export async function generateJson<T>(opts: {
       );
     }
   }
+  // Checked before every image call, so a running image job cannot go past the daily cap.
+  if (opts.purpose === "image" && ((await getUsage()).image ?? 0) >= env.geminiImageChecksPerDay) {
+    throw new AiError(`Today's image-check limit (${env.geminiImageChecksPerDay} calls) is used. It resets at 13:00 PKT; the next run fills the empty image spots.`);
+  }
   const ai = client();
-  const { write, fast } = await discoverModels();
-  // Image work is small but must not fail when the Lite models are overloaded: it may also use the Flash models.
-  const wide = opts.purpose === "image" || opts.purpose === "import";
-  const pool = opts.purpose === "write" ? write : wide ? [...new Set([...fast, ...write])] : fast;
+  const { write, fast, lite } = await discoverModels();
+  // Drafts first: images use only the Flash-Lite models, so they never use up the Flash models that write drafts.
+  // A case study import (rare, by hand) may use any Flash model.
+  const wide = opts.purpose === "import";
+  const pool = opts.purpose === "write" ? write : opts.purpose === "image" ? (lite.length ? lite : fast) : wide ? [...new Set([...fast, ...write])] : fast;
   const candidates = readyFirst(pool).slice(0, wide ? 6 : 4);
   if (!candidates.length) throw new AiError("No Gemini Flash model is available for this API key.");
 

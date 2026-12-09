@@ -451,6 +451,7 @@ export default async function Dashboard() {
           </div>
           <Meter label="Gemini writing today" used={usage.write} limit={env.geminiDailyLimit} note={`${auto.reserveCalls} kept for the team`} />
           <Meter label="Gemini quick checks today" used={usage.fast} limit={env.geminiScanChecksPerDay} />
+          <Meter label="Gemini image checks today" used={usage.image ?? 0} limit={env.geminiImageChecksPerDay} note="Flash-Lite only, after the drafts" />
           {env.serpApiKey ? <Meter label="SerpApi this month" used={serp.used} limit={serp.limit} /> : <span className="faint small">SerpApi key not added</span>}
           <span className="faint small">Gemini resets daily at 13:00 PKT.</span>
         </section>

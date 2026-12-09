@@ -241,6 +241,8 @@ export type PostImage = {
   filename: string;
   /** "missing": nothing relevant was found, a person adds the image (never an off-topic one). */
   status: "ready" | "missing";
+  /** Missing only because of a limit or a busy AI model (not because nothing matched): the next scheduler run tries this spot again. */
+  retry?: boolean;
   src?: string;
   thumb?: string;
   width?: number;

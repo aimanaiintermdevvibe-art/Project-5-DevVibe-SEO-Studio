@@ -22,7 +22,7 @@ import type { ImageCandidate, PostImage, PostImages, PostRow } from "@/lib/db/ty
  */
 
 const MIN_SCORE = 8;
-const MAX_DIAGRAMS = 2;
+const MAX_DIAGRAMS = 1;
 const SKIP_SECTION = /\b(faq|frequently asked|conclusion|final thoughts|wrapping up|summary|next steps?|get started|contact|talk to|let'?s talk|key takeaways|quick answer|tl;?dr|introduction|intro)\b/i;
 /** Sections that explain something a diagram shows better than a photo. */
 const PROCESS = /\b(steps?|process|how to|framework|architecture|pipeline|workflow|migrat\w*|roadmap|phases?|stages?|lifecycle|vs\.?|versus|compar\w*|approach(es)?|strateg(y|ies)|layers?|flow|integration|stack)\b/i;
@@ -147,11 +147,18 @@ async function writeDiagram(post: PostRow, sec: Section): Promise<{ spec: Diagra
 
 async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undefined, used: Set<string>): Promise<PostImage> {
   let failure = !sec ? "section not found" : "";
+  let aiError = false;
   let d: Awaited<ReturnType<typeof writeDiagram>> = null;
   // Up to two tries: the AI occasionally returns a diagram with too few clear parts.
-  for (let attempt = 0; sec && !d && attempt < 2 && (await checksLeft()) > 0; attempt++) {
+  for (let attempt = 0; sec && !d && attempt < 2; attempt++) {
+    if ((await checksLeft()) <= 0) {
+      failure = "today's image-check limit is used";
+      aiError = true;
+      break;
+    }
     d = await retrying(() => writeDiagram(post, sec)).catch((err) => {
       failure = err instanceof Error ? err.message.slice(0, 140) : String(err);
+      aiError = true;
       console.error("[images] diagram", failure);
       return null;
     });
@@ -169,6 +176,7 @@ async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undef
       alt: d.alt?.trim().slice(0, 125) || img.alt,
       caption: d.caption?.trim().slice(0, 120) || img.caption,
       status: "ready",
+      retry: undefined,
       src,
       thumb: src,
       width: drawn.width,
@@ -180,7 +188,9 @@ async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undef
   }
   // No diagram could be made: try a matching photo instead (and say why if that fails too).
   const photo = await sourcePhoto({ ...img, kind: "photo" }, post, used);
-  return photo.status === "ready" ? photo : { ...photo, kind: "diagram", why: `A diagram fits here, but it could not be made (${failure}). ${photo.why ?? ""}`.trim() };
+  return photo.status === "ready"
+    ? photo
+    : { ...photo, kind: "diagram", retry: photo.retry || aiError || undefined, why: `A diagram fits here, but it could not be made (${failure}). ${photo.why ?? ""}`.trim() };
 }
 
 /* ------------------------------ photos (Unsplash + Pixabay) ------------------------------ */
@@ -392,8 +402,9 @@ async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Pr
   if (!photosEnabled()) return { ...img, status: "missing", why: "No photo key yet (UNSPLASH_ACCESS_KEY or PIXABAY_API_KEY), so a person adds this photo." };
   let query = img.query;
   const problems = new Set<string>();
+  let judged = false;
   for (let attempt = 0; attempt < 2; attempt++) {
-    if ((await checksLeft()) <= 0) return { ...img, status: "missing", why: "Today's image-check limit is used. Use “Find images” again tomorrow." };
+    if ((await checksLeft()) <= 0) return { ...img, status: "missing", retry: true, why: "Today's image-check limit is used. The next scheduler run tries this spot again." };
     const found = await searchPhotos(query);
     found.problems.forEach((p) => problems.add(p));
     const photos = found.photos.filter((p) => !used.has(p.id));
@@ -407,6 +418,7 @@ async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Pr
       break;
     }
     const { scored, betterQuery } = await retrying(() => judge(img, post, photos));
+    judged = true;
     const passing = scored.filter((s) => s.score >= MIN_SCORE);
     if (passing.length) {
       const [best, ...others] = passing;
@@ -417,6 +429,7 @@ async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Pr
         ...img,
         query,
         status: "ready",
+        retry: undefined,
         src,
         thumb: c.needsCopy ? src : c.thumb,
         width: c.width,
@@ -432,7 +445,8 @@ async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Pr
     query = betterQuery;
   }
   const extra = problems.size ? ` (${[...problems].join("; ")})` : "";
-  return { ...img, query, status: "missing", why: `No stock photo clearly matched what this spot must show, so it was left for a person; no off-topic image is used${extra}.` };
+  // Photo sites failing (e.g. their hourly limit) is not "nothing matched": try again next run.
+  return { ...img, query, status: "missing", retry: !judged && problems.size ? true : undefined, why: `No stock photo clearly matched what this spot must show, so it was left for a person; no off-topic image is used${extra}.` };
 }
 
 /* ------------------------------ public ------------------------------ */
@@ -454,6 +468,54 @@ function toImage(p: PlanSlot, role: PostImage["role"], id: string, secs: { index
   };
 }
 
+/** One spot: a diagram or a photo. An AI error or a limit leaves it missing, marked to try again. */
+async function sourceSpot(img: PostImage, post: PostRow, secs: Section[], used: Set<string>): Promise<PostImage> {
+  try {
+    const sec = secs.find((s) => s.index === img.afterIndex);
+    return img.kind === "diagram" ? await sourceDiagram(img, post, sec, used) : await sourcePhoto(img, post, used);
+  } catch (err) {
+    return { ...img, status: "missing", retry: true, why: err instanceof Error ? err.message.slice(0, 160) : String(err) };
+  }
+}
+
+/**
+ * Scheduler: a post with no images gets them; a post whose spots were left empty only because of a limit
+ * or a busy model gets just those spots again (no new plan, so few AI calls). Spots where nothing matched stay for a person.
+ */
+export async function fillImages(post: PostRow, actor: Actor): Promise<{ post: PostRow; ready: number; missing: number; filled: number }> {
+  if (!post.images) {
+    const r = await applyImages(post, actor);
+    return { ...r, filled: r.ready };
+  }
+  if (!post.draft_md) throw new Error("Write the draft first.");
+  const secs = sections(post.draft_md);
+  const used = new Set(post.images.items.map((i) => i.photoId).filter((x): x is string => !!x));
+  const items: PostImage[] = [];
+  let filled = 0;
+  for (const img of post.images.items) {
+    if (img.status !== "missing" || !img.retry) {
+      items.push(img);
+      continue;
+    }
+    const next = await sourceSpot(img, post, secs, used);
+    if (next.status === "ready") filled++;
+    items.push(next);
+  }
+  const ready = items.filter((i) => i.status === "ready").length;
+  if (!filled) return { post, ready, missing: items.length - ready, filled };
+  const next = await savePost(post.id, {
+    images: { ...post.images, items, at: new Date().toISOString() },
+    history: [...post.history.slice(-60), historyItem(actor, "Images filled in", `${filled} empty spot(s) filled on the next run`)],
+  });
+  return { post: await savePost(post.id, { quality: await checkQuality(next) }), ready, missing: items.length - ready, filled };
+}
+
+/** Posts that still need images from the scheduler (no images yet, or spots to try again). */
+export function needsImages(post: PostRow): boolean {
+  if (!post.draft_md) return false;
+  return !post.images || post.images.items.some((i) => i.status === "missing" && i.retry);
+}
+
 /** Plans and finds every image for a post (featured + in-body) and saves them. */
 export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: PostRow; ready: number; missing: number }> {
   if (!post.draft_md) throw new Error("Write the draft first.");
@@ -471,7 +533,7 @@ export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: 
   });
   const planned = [toImage(plan.featured, "featured", "featured", secs, keyword), ...inlinePlan.map((p, i) => toImage(p, "inline", `img-${i + 1}`, secs, keyword))];
 
-  // At most 2 diagrams; and technical posts get at least one: if the plan has none, the in-body spot
+  // At most 1 diagram (saves AI calls); and technical posts get one: if the plan has none, the in-body spot
   // whose section explains a process, steps, an architecture or a comparison becomes a diagram.
   for (const p of planned) if (p.kind === "diagram" && secs.find((s) => s.index === p.afterIndex)?.hasTable) p.kind = "photo";
   planned.filter((p) => p.kind === "diagram").slice(MAX_DIAGRAMS).forEach((p) => (p.kind = "photo"));
@@ -485,14 +547,7 @@ export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: 
 
   const used = new Set<string>();
   const items: PostImage[] = [];
-  for (const img of planned) {
-    try {
-      const sec = secs.find((s) => s.index === img.afterIndex);
-      items.push(img.kind === "diagram" ? await sourceDiagram(img, post, sec, used) : await sourcePhoto(img, post, used));
-    } catch (err) {
-      items.push({ ...img, status: "missing", why: err instanceof Error ? err.message.slice(0, 160) : String(err) });
-    }
-  }
+  for (const img of planned) items.push(await sourceSpot(img, post, secs, used));
   const ready = items.filter((i) => i.status === "ready").length;
   const images: PostImages = { items, at: new Date().toISOString(), note: photosEnabled() ? undefined : "Add UNSPLASH_ACCESS_KEY or PIXABAY_API_KEY for photos; diagrams work without them." };
   const next = await savePost(post.id, {

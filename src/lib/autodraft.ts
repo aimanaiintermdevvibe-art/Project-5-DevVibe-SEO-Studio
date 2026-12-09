@@ -10,7 +10,7 @@ import { siteIndex } from "@/lib/site";
 import { serpEnabled, serpUsage } from "@/lib/sources/serpapi";
 import { storedKeywords } from "@/lib/keywords";
 import { applyBrief, applyCompetitors, applyDraft, applyRevision, AUTO_ACTOR, createPost } from "@/lib/posts";
-import { applyImages } from "@/lib/images";
+import { fillImages, needsImages } from "@/lib/images";
 import { notify, WRITERS } from "@/lib/notify";
 import { HOT_THRESHOLD } from "@/lib/scan";
 import type { KeywordRow, PostRow, TrendRow } from "@/lib/db/types";
@@ -155,16 +155,9 @@ export async function autoDraftService(slug: string, trigger: string): Promise<A
       post = drafted;
     }
 
-    // Featured and in-body images (only relevant ones; spots without a clear match are left for a person).
-    let imagesNote = "";
-    try {
-      const im = await applyImages(post, AUTO_ACTOR);
-      post = im.post;
-      quality = im.post.quality ?? quality;
-      imagesNote = ` ${im.ready} image(s) added${im.missing ? `, ${im.missing} to add by hand` : ""}.`;
-    } catch (err) {
-      imagesNote = ` Images not added: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`;
-    }
+    // Drafts first: images are added after every service's draft of this run (autoImagesService),
+    // so image work never takes AI calls a later draft needs.
+    const imagesNote = " Images are added after this run's drafts.";
 
     const audience = getAudience(post.audience)!;
     await notify({
@@ -196,10 +189,38 @@ export async function autoDraftService(slug: string, trigger: string): Promise<A
   }
 }
 
-/** The whole loop, one service after another (used by "Auto-draft now" and the manual scheduler run). */
+/** The whole loop, one service after another, then the images (used by "Auto-draft now" and the manual scheduler run). */
 export async function autoDraftAll(trigger: string): Promise<AutoDraftResult[]> {
   const out: AutoDraftResult[] = [];
   for (const s of SERVICES) out.push(await autoDraftService(s.slug, trigger));
+  for (const s of SERVICES) await autoImagesService(s.slug);
+  return out;
+}
+
+export type AutoImagesResult = { service: string; posts: { id: string; title: string; ready: number; missing: number; filled: number; error?: string }[] };
+
+/**
+ * After the drafts: images for this service's recent drafts that have none yet, or whose spots were left
+ * empty by a limit or a busy model. Recent = the last 36 hours (this run and the next two), so old drafts
+ * do not use up the image checks.
+ */
+export async function autoImagesService(slug: string, maxPosts = 2, hours = 36): Promise<AutoImagesResult> {
+  const since = Date.now() - hours * 3600000;
+  const posts = (await store().list<PostRow>("posts", { order: ["created_at", "desc"], limit: 200 }))
+    .filter((p) => p.service === slug && p.status === "draft" && Date.parse(p.created_at) >= since && needsImages(p))
+    .slice(0, maxPosts);
+  const out: AutoImagesResult = { service: slug, posts: [] };
+  for (const p of posts) {
+    const title = p.title ?? p.topic;
+    try {
+      const r = await fillImages(p, AUTO_ACTOR);
+      out.posts.push({ id: p.id, title, ready: r.ready, missing: r.missing, filled: r.filled });
+    } catch (err) {
+      out.posts.push({ id: p.id, title, ready: 0, missing: 0, filled: 0, error: err instanceof Error ? err.message.slice(0, 200) : String(err) });
+      // The daily image limit is shared: once it is used, the other posts wait for the next run.
+      if (/limit/i.test(String(err))) break;
+    }
+  }
   return out;
 }
 

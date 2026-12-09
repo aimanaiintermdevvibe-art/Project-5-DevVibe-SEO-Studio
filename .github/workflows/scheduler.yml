@@ -55,6 +55,17 @@ jobs:
           done
           exit $failed
 
+      # Drafts first: images start only after every service has its draft, so image checks never take
+      # the AI calls a draft needs. Spots left empty by a limit are tried again on the next run.
+      - name: Images for the new drafts, one service at a time
+        if: always() && steps.pick.outputs.task == 'scan'
+        run: |
+          for service in $(jq -r '.services[]' scan.json 2>/dev/null); do
+            echo "== $service"
+            code=$(curl -s -o images.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=images&service=$service") || code="timeout"
+            if [ "$code" = "timeout" ]; then echo "No answer within 10 minutes (the app may still finish these images)."; else head -c 1500 images.json; echo; fi
+          done
+
       - name: Weekly site health check
         if: steps.pick.outputs.task == 'weekly'
         run: |
