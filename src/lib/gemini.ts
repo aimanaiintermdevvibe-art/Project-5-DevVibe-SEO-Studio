@@ -12,7 +12,7 @@ import { getSetting, setSetting } from "@/lib/db";
  */
 
 /** write = briefs and drafts, fast = quick trend checks, cite = the weekly AI answers check, image = blog image plans and relevance checks. */
-export type Purpose = "write" | "fast" | "cite" | "image";
+export type Purpose = "write" | "fast" | "cite" | "image" | "import";
 
 const globalCache = globalThis as unknown as {
   __geminiModels?: { at: number; write: string[]; fast: string[]; all: string[] };
@@ -74,7 +74,7 @@ export function quotaDay(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
 }
 
-type Usage = { write: number; fast: number; cite?: number; image?: number; byModel: Record<string, number> };
+type Usage = { write: number; fast: number; cite?: number; image?: number; import?: number; byModel: Record<string, number> };
 
 export async function getUsage(day = quotaDay()): Promise<Usage> {
   return getSetting<Usage>(`usage:gemini:${day}`, { write: 0, fast: 0, byModel: {} });
@@ -188,8 +188,9 @@ export async function generateJson<T>(opts: {
   const ai = client();
   const { write, fast } = await discoverModels();
   // Image work is small but must not fail when the Lite models are overloaded: it may also use the Flash models.
-  const pool = opts.purpose === "write" ? write : opts.purpose === "image" ? [...new Set([...fast, ...write])] : fast;
-  const candidates = readyFirst(pool).slice(0, opts.purpose === "image" ? 6 : 4);
+  const wide = opts.purpose === "image" || opts.purpose === "import";
+  const pool = opts.purpose === "write" ? write : wide ? [...new Set([...fast, ...write])] : fast;
+  const candidates = readyFirst(pool).slice(0, wide ? 6 : 4);
   if (!candidates.length) throw new AiError("No Gemini Flash model is available for this API key.");
 
   let lastError: unknown;

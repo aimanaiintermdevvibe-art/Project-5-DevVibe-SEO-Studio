@@ -116,7 +116,7 @@ Auto-drafting has safety limits in **Settings → Automation**: drafts per servi
 ## What the company provides (Settings)
 
 - **Contact details**: contact form, WhatsApp and booking link. There are no special offers; every post ends with a clear contact step.
-- **Case studies**: industry, country, problem, solution, results in numbers, and whether the client may be named. Add them one by one or import a JSON list.
+- **Case studies**: industry, country, problem, solution, results in numbers, and whether the client may be named. Add them one by one, import a JSON list, or upload the case study HTML pages (or a ZIP of them): the AI fills in each one from the page and you check it; clients stay confidential until you allow naming.
 - **Old JSON SEO file**: upload or paste it. The app shows what it found (organization and service `@id`s, people, keywords) and reuses it.
 - **Budget ranges**: $0–5, $5–10, $10–50, $50–100, $100+, as the company gave them (edit the labels if they mean thousands). They replace the "ideal client" profile, since clients range from individuals to industrial companies.
 

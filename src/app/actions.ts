@@ -23,6 +23,7 @@ import { parseSeoFile } from "@/lib/seofile";
 import { gscStatus } from "@/lib/gsc";
 import { slugify } from "@/lib/markdown";
 import { applyImages, swapImage } from "@/lib/images";
+import { caseStudiesFromHtml, unzipHtml, type HtmlFile } from "@/lib/caseimport";
 import { geminiStatus } from "@/lib/gemini";
 import { env } from "@/lib/env";
 import type { ActionState } from "@/components/ActionForm";
@@ -932,6 +933,33 @@ export async function importCaseStudiesAction(_: ActionState, fd: FormData): Pro
     const company = await getCompany();
     await saveCompany({ ...company, caseStudyList: [...company.caseStudyList, ...items] });
     return `Imported ${items.length} case stud${items.length === 1 ? "y" : "ies"}. Check the service each one is linked to.`;
+  });
+}
+
+export async function importCaseStudiesHtmlAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser(["admin"]);
+    const uploads = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+    if (!uploads.length) throw new Error("Choose a ZIP file or one or more HTML files.");
+    if (uploads.reduce((a, f) => a + f.size, 0) > 9.5 * 1024 * 1024) throw new Error("The upload is over 9.5 MB. Split the ZIP into smaller parts.");
+    const files: HtmlFile[] = [];
+    for (const f of uploads) {
+      if (/\.zip$/i.test(f.name) || f.type.includes("zip")) files.push(...unzipHtml(Buffer.from(await f.arrayBuffer())));
+      else if (/\.html?$/i.test(f.name) || f.type === "text/html") files.push({ name: f.name, html: await f.text() });
+    }
+    if (!files.length) throw new Error("No HTML files found. Upload .html files or a ZIP that contains them.");
+    const company = await getCompany();
+    const { added, skipped } = await caseStudiesFromHtml(files, company.caseStudyList);
+    if (added.length) await saveCompany({ ...company, caseStudyList: [...company.caseStudyList, ...added] });
+    const noResults = added.filter((c) => !c.results).length;
+    return [
+      `Imported ${added.length} case stud${added.length === 1 ? "y" : "ies"} from ${files.length} file(s).`,
+      skipped.length ? `Skipped ${skipped.length}: ${skipped.map((x) => `${x.file} (${x.reason})`).join("; ")}.` : "",
+      added.length ? "Check each one below: tick “can name the client” only where the company allows it, and check the service." : "",
+      noResults ? `${noResults} have no results in numbers yet; add them if the company has them.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
   });
 }
 

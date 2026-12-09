@@ -16,6 +16,7 @@ import {
   addUserAction,
   deleteCaseStudyAction,
   importCaseStudiesAction,
+  importCaseStudiesHtmlAction,
   learnVoiceAction,
   saveAutoAction,
   saveCaseStudyAction,
@@ -278,6 +279,22 @@ export default async function SettingsPage() {
               <div style={{ marginTop: 10 }}>
                 <CaseStudyForm admin={admin} />
               </div>
+            </details>
+            <details open={!c.caseStudyList.length}>
+              <summary>Import from HTML pages or a ZIP (recommended)</summary>
+              <ActionForm action={importCaseStudiesHtmlAction} className="stack" id="import-cases-html">
+                <p className="small muted">
+                  Upload a ZIP of case study pages, or select several .html files (up to 25 at a time, max 9.5 MB). The AI reads each page and fills in the title, client, industry, country,
+                  service, problem, solution and results, using only what the page says. Pages that are not case studies, or are already saved, are skipped. Clients stay confidential until you tick
+                  “can name the client” in Edit.
+                </p>
+                <input type="file" name="files" accept=".zip,.html,.htm,application/zip,text/html" multiple required />
+                <div className="row">
+                  <SubmitButton className="btn sm" pending="Reading the case studies (about 10–30 s per file)…">
+                    Import case studies
+                  </SubmitButton>
+                </div>
+              </ActionForm>
             </details>
             <details>
               <summary>Import many at once (JSON)</summary>
