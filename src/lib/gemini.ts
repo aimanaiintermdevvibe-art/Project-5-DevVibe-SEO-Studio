@@ -60,10 +60,11 @@ export async function discoverModels(force = false) {
   const write = unique([env.geminiModel, ...flash.slice(0, 3), ...aliases, ...lite.slice(0, 1)]);
   const fast = unique([env.geminiFastModel, ...lite.slice(0, 2), ...[...aliases].reverse(), ...flash.slice(0, 1)]);
   // Flash-Lite only (images): never the Flash models that write the drafts. The newest Flash-Lite is the
-  // drafts' last fallback when Flash is busy, so images try the other Flash-Lite models first.
+  // drafts' last fallback when Flash is busy, so images try the second-newest first. Only the two newest:
+  // older ones are still listed by Google but refuse new users (404).
   const liteOnly = unique([
     env.geminiFastModel && /lite/i.test(env.geminiFastModel) ? env.geminiFastModel : undefined,
-    ...lite.slice(1, 4),
+    ...lite.slice(1, 2),
     ...lite.slice(0, 1),
     ...aliases.filter((a) => a.includes("lite")),
   ]);
