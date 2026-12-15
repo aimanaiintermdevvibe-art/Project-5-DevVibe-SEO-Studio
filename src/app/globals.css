@@ -240,6 +240,13 @@ table.t td.num { font-family: var(--mono); white-space: nowrap; }
 .checks { display: flex; flex-direction: column; }
 .checks > div { display: grid; grid-template-columns: 22px 170px 1fr; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .checks > div:last-child { border-bottom: 0; }
+
+/* ---------- grammar and originality ---------- */
+.proof { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.proof .quote { margin-top: 3px; line-height: 1.5; overflow-wrap: anywhere; }
+.issues { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow: auto; }
+.issue { display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+mark.err { background: var(--bad-soft); color: var(--bad); border-bottom: 2px solid var(--bad); padding: 0 1px; border-radius: 2px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
 .dot.pass { background: var(--good); }
 .dot.warn { background: var(--warn); }

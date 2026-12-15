@@ -16,12 +16,22 @@ export type QualityContext = {
   contactUrl: string;
 };
 
+/** Short fingerprint of the draft text (FNV-1a), to tell whether the grammar and originality checks are still current. */
+export function draftHash(md: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < md.length; i++) {
+    h ^= md.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${(h >>> 0).toString(16)}-${md.length}`;
+}
+
 function check(id: string, label: string, status: QualityCheck["status"], detail: string, blocking = status === "fail"): QualityCheck {
   return { id, label, status, detail, blocking: status === "fail" && blocking };
 }
 
 /** Automatic quality gate. Blocking failures must be fixed before the post can go for approval. */
-export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_description" | "slug" | "primary_keyword" | "draft_md" | "images">, ctx: QualityContext): QualityReport {
+export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_description" | "slug" | "primary_keyword" | "draft_md" | "images" | "proofing">, ctx: QualityContext): QualityReport {
   const md = post.draft_md ?? "";
   const text = plainText(md);
   const lower = normalize(text);
@@ -180,6 +190,50 @@ export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_de
       : !featured || inlineReady < expected - 1 || noAlt
         ? check("images", "Images", "warn", `${featured ? "Featured image set" : "No featured image yet"}; ${inlineReady} of ${expected} body images${noAlt ? `; ${noAlt} without alt text` : ""}. Add the missing ones in the Images section.`)
         : check("images", "Images", "pass", `Featured image + ${inlineReady} body images, all with alt text.`),
+  );
+
+  // Grammar and originality (results of lib/proofing.ts, which runs after every AI draft, revision and save)
+  const pf = post.proofing;
+  const fresh = !!pf && pf.hash === draftHash(md);
+  const notRun = "Not checked yet. Use “Check grammar and originality” below.";
+  const changed = "The draft changed since the last check. Check again below.";
+  const g = pf?.grammar;
+  checks.push(
+    !g
+      ? check("grammar", "Grammar and spelling", "warn", notRun)
+      : !fresh
+        ? check("grammar", "Grammar and spelling", "warn", changed)
+        : g.error
+          ? check("grammar", "Grammar and spelling", "warn", `The grammar check could not run (${g.error}). Try again in a few minutes.`)
+          : g.total === 0
+            ? check("grammar", "Grammar and spelling", "pass", "No grammar or spelling mistakes found.")
+            : g.total <= 3
+              ? check("grammar", "Grammar and spelling", "pass", `${g.total} small issue(s) to look at in the list below.`)
+              : check("grammar", "Grammar and spelling", "warn", `${g.total} grammar, spelling or style issues. Fix them in the list below (one click where a fix is suggested).`),
+  );
+  const o = pf?.originality;
+  const topMatch = o?.matches[0];
+  // Sentences shared with other websites (competitors, our live site) always need a rewrite; overlap with
+  // other drafts in the app only matters when there is a lot of it.
+  const outside = (o?.matches ?? []).filter((m) => m.kind !== "post");
+  const web = pf?.web && pf.web.hash === pf.hash && fresh ? pf.web.matches : [];
+  const label = "Original text (no plagiarism)";
+  checks.push(
+    !o
+      ? check("original", label, "warn", notRun)
+      : !fresh
+        ? check("original", label, "warn", changed)
+        : o.error && !o.sources
+          ? check("original", label, "warn", `The originality check could not run (${o.error}).`)
+          : o.percent >= 15
+            ? check("original", label, "fail", `${o.percent}% of the text matches other pages (most: ${topMatch?.title ?? "a page"}). Rewrite those passages in your own words.`)
+            : web.length
+              ? check("original", label, "warn", `${web.length} sentence(s) found word for word on ${[...new Set(web.map((w) => w.domain))].join(", ")}. Rewrite them.`)
+              : outside.length
+                ? check("original", label, "warn", `Sentences also on ${outside.map((m) => m.title).slice(0, 3).join(", ")} (${o.percent}% of the text). Rewrite the matching sentences listed below.`)
+                : o.percent >= 3
+                  ? check("original", label, "warn", `${o.percent}% of the text matches other drafts in the app (most: ${topMatch?.title ?? "a draft"}). Make it clearly different.`)
+                  : check("original", label, "pass", `${o.percent}% overlap with ${o.sources} page(s): top competitors, our site and other posts.`),
   );
 
   // Leftovers

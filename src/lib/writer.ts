@@ -8,7 +8,7 @@ import { getLearning, lessonsText } from "@/lib/learning";
 import { storedKeywords } from "@/lib/keywords";
 import { linkCandidates, publicProjects, siteIndex, type SitePage } from "@/lib/site";
 import { competitorSummary } from "@/lib/competitors";
-import { CLICHES } from "@/lib/quality";
+import { CLICHES, draftHash } from "@/lib/quality";
 import { fetchText } from "@/lib/sources/http";
 import type { Brief, PostRow, QualityReport } from "@/lib/db/types";
 
@@ -256,12 +256,22 @@ Also return: meta_title (<60 chars), meta_description (120-155 chars), slug, exc
 export async function reviseDraft(post: PostRow, report: QualityReport, note: string): Promise<{ markdown: string; meta_title: string; meta_description: string; model: string }> {
   const c = await context(post);
   const issues = report.checks.filter((x) => x.status !== "pass" && !["proof", "facts"].includes(x.id)).map((x) => `- ${x.label}: ${x.detail}`);
+  // The exact sentences behind the grammar and originality checks (only if they were run on this draft).
+  const pf = post.proofing?.hash === draftHash(post.draft_md ?? "") ? post.proofing : null;
+  const copied = (pf?.originality?.matches ?? []).flatMap((m) => m.examples.map((e) => `- "${e}" (also on ${m.title})`)).slice(0, 8);
+  const grammar = (pf?.grammar?.issues ?? []).slice(0, 12).map((i) => `- "${i.context.slice(i.start, i.start + i.length)}" in "${i.context.trim().slice(0, 160)}": ${i.message}${i.replacements[0] ? ` (suggestion: ${i.replacements[0]})` : ""}`);
+  const details = [
+    copied.length ? `SENTENCES ALSO FOUND ON OTHER PAGES (rewrite each one in your own words, keep the meaning):\n${copied.join("\n")}` : "",
+    grammar.length ? `GRAMMAR AND SPELLING TO FIX (ignore any that are product or company names):\n${grammar.join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   const { data, model } = await generateJson<{ markdown: string; meta_title: string; meta_description: string }>({
     purpose: "write",
     temperature: 0.5,
     schema: { type: "object", properties: { markdown: str, meta_title: str, meta_description: str }, required: ["markdown", "meta_title", "meta_description"] },
     system: `You edit blog posts for ${c.company.companyName}. Keep the meaning, facts, links and [[PROOF]]/[[VERIFY]] markers. Follow the brand voice.\n\nBRAND VOICE:\n${c.company.brandVoice}`,
-    prompt: `Fix these quality issues:\n${issues.join("\n") || "- General polish"}\n${note ? `\nEditor's note: ${note}` : ""}\n\nCurrent SEO title: ${post.meta_title}\nCurrent meta description: ${post.meta_description}\nPrimary keyword: ${post.primary_keyword}\n\nALLOWED INTERNAL LINKS:\n${c.links}\n\nPROOF AVAILABLE:\n${c.proof}\n\n${c.lessons}\n\n${rules(c, post)}\n\nPOST (markdown):\n${post.draft_md}`,
+    prompt: `Fix these quality issues:\n${issues.join("\n") || "- General polish"}\n${details ? `\n${details}\n` : ""}${note ? `\nEditor's note: ${note}` : ""}\n\nCurrent SEO title: ${post.meta_title}\nCurrent meta description: ${post.meta_description}\nPrimary keyword: ${post.primary_keyword}\n\nALLOWED INTERNAL LINKS:\n${c.links}\n\nPROOF AVAILABLE:\n${c.proof}\n\n${c.lessons}\n\n${rules(c, post)}\n\nPOST (markdown):\n${post.draft_md}`,
   });
   return { ...data, model };
 }

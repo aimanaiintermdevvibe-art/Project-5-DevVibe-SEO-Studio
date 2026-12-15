@@ -200,6 +200,40 @@ export type PostRow = {
   reminded_at?: string;
   /** Featured and in-body images (lib/images.ts). Kept apart from the markdown and placed when rendering. */
   images?: PostImages | null;
+  /** Grammar (LanguageTool) and originality checks of the draft (lib/proofing.ts). */
+  proofing?: Proofing | null;
+};
+
+/** One grammar, spelling or style mistake found by LanguageTool. */
+export type GrammarIssue = {
+  id: string;
+  message: string;
+  /** Spelling, Grammar, Punctuation, Word choice, Style, Capitals… */
+  category: string;
+  rule: string;
+  /** The sentence around the mistake; the mistake is context.slice(start, start + length). */
+  context: string;
+  start: number;
+  length: number;
+  replacements: string[];
+  /** Text around the mistake that appears exactly once in the draft, so a suggestion can be applied with one click. */
+  anchor?: { text: string; start: number; length: number };
+};
+
+/** A page whose text overlaps the draft (same 8-word runs). */
+export type OriginalityMatch = { title: string; url?: string; kind: "competitor" | "site" | "post"; percent: number; examples: string[] };
+
+export type Proofing = {
+  at: string;
+  /** draftHash() of the draft that was checked; a different hash means the draft changed since. */
+  hash: string;
+  grammar?: { language: string; issues: GrammarIssue[]; total: number; error?: string };
+  /** percent = share of the draft's sentences also found on another page. */
+  originality?: { percent: number; sources: number; matches: OriginalityMatch[]; error?: string };
+  /** On demand: exact sentences searched on Google (SerpApi). */
+  web?: { at: string; hash: string; searched: string[]; matches: { sentence: string; url: string; title: string; domain: string }[]; error?: string };
+  /** Issues a person marked "Ignore" ("rule:word"), so they do not come back on the next check. */
+  ignored?: string[];
 };
 
 /** Who made the image: the photographer (Unsplash / Pixabay) or the app (diagram). `url` is their page. */

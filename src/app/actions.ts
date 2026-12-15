@@ -7,7 +7,9 @@ import { can, endSession, ensureDemoUsers, findUserByEmail, hashPassword, requir
 import { logEvent, newId, store } from "@/lib/db";
 import { AUDIENCES, audienceForCountry, getAudience, nextSlot, slotLabel, type AudienceId } from "@/lib/audiences";
 import { getService, getSub, SERVICES, targetLabel } from "@/lib/taxonomy";
-import { applyBrief, applyCompetitors, applyDraft, applyRevision, canEdit, checkQuality, createPost, getPost, historyItem, savePost } from "@/lib/posts";
+import { applyBrief, applyCompetitors, applyDraft, applyRevision, canEdit, checkQuality, createPost, getPost, historyItem, proofAndCheck, savePost } from "@/lib/posts";
+import { applyFix, ignoreKey, webCheck } from "@/lib/proofing";
+import { draftHash } from "@/lib/quality";
 import { learnBrandVoice, VOICE_SAMPLE_URLS } from "@/lib/writer";
 import { matchText, scoreOpportunity } from "@/lib/scoring";
 import { notify, APPROVERS } from "@/lib/notify";
@@ -453,9 +455,89 @@ export async function saveDraftAction(_: ActionState, fd: FormData): Promise<Act
     const md = String(fd.get("draft_md") ?? "");
     if (md.length > 200_000) throw new Error("The post is too long.");
     const next = await savePost(post.id, { draft_md: md, status: post.status === "brief" ? "draft" : post.status, history: [...post.history.slice(-60), historyItem(user, "Draft edited")] });
-    const quality = await checkQuality(next);
-    await savePost(post.id, { quality });
+    const { quality } = await proofAndCheck(next);
     return `Saved. Quality ${quality.score}/100 · ${quality.proofMarkers} proof and ${quality.verifyMarkers} fact markers left.`;
+  });
+}
+
+/* ================================ grammar and originality ================================ */
+
+function proofSummary(p: PostRow): string {
+  const g = p.proofing?.grammar;
+  const o = p.proofing?.originality;
+  return [
+    g ? (g.error ? `Grammar check could not run (${g.error}).` : `${g.total} grammar/spelling issue(s).`) : "",
+    o ? (o.error && !o.sources ? `Originality check could not run (${o.error}).` : `${o.percent}% of the text matches ${o.sources} other page(s).`) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export async function proofreadAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    if (!post.draft_md) throw new Error("Write the draft first.");
+    const { post: next } = await proofAndCheck(post);
+    return `Checked. ${proofSummary(next)}`;
+  });
+}
+
+export async function grammarFixAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    const pf = post.proofing;
+    const issue = pf?.grammar?.issues.find((i) => i.id === s(fd, "issueId"));
+    if (!pf?.grammar || !issue) throw new Error("This issue is no longer in the list. Check again.");
+    const value = String(fd.get("value") ?? "");
+    if (!issue.anchor || !issue.replacements.includes(value)) throw new Error("This fix can't be applied automatically. Change it in the draft.");
+    const md = post.draft_md ?? "";
+    if (pf.hash !== draftHash(md)) throw new Error("The draft changed since the check. Click “Check again” first.");
+    const fixed = applyFix(md, issue.anchor, value);
+    if (fixed === null) throw new Error("That text is no longer in the draft. Click “Check again”.");
+    const issues = pf.grammar.issues.filter((i) => i.id !== issue.id);
+    const next = await savePost(post.id, {
+      draft_md: fixed,
+      proofing: { ...pf, hash: draftHash(fixed), grammar: { ...pf.grammar, issues, total: Math.max(0, pf.grammar.total - 1) } },
+      history: [...post.history.slice(-60), historyItem(user, "Grammar fix", `"${issue.context.slice(issue.start, issue.start + issue.length)}" → "${value}"`)],
+    });
+    await savePost(post.id, { quality: await checkQuality(next) });
+    return `Fixed: “${value}”.`;
+  });
+}
+
+export async function grammarIgnoreAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    const pf = post.proofing;
+    const issue = pf?.grammar?.issues.find((i) => i.id === s(fd, "issueId"));
+    if (!pf?.grammar || !issue) throw new Error("This issue is no longer in the list.");
+    const next = await savePost(post.id, {
+      proofing: {
+        ...pf,
+        grammar: { ...pf.grammar, issues: pf.grammar.issues.filter((i) => i.id !== issue.id), total: Math.max(0, pf.grammar.total - 1) },
+        ignored: [...new Set([...(pf.ignored ?? []), ignoreKey(issue)])].slice(-300),
+      },
+    });
+    await savePost(post.id, { quality: await checkQuality(next) });
+    return "Ignored. It won't come back on the next check.";
+  });
+}
+
+export async function webCheckAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    if (!post.draft_md) throw new Error("Write the draft first.");
+    const web = await webCheck(post);
+    const pf = post.proofing?.hash === web.hash ? post.proofing : (await proofAndCheck(post)).post.proofing;
+    const next = await savePost(post.id, { proofing: { ...(pf ?? { at: web.at, hash: web.hash }), web } });
+    await savePost(post.id, { quality: await checkQuality(next) });
+    return web.matches.length
+      ? `${web.matches.length} match(es) found on other sites for ${web.searched.length} searched sentence(s). Rewrite them.`
+      : `None of the ${web.searched.length} searched sentences were found on other sites.`;
   });
 }
 

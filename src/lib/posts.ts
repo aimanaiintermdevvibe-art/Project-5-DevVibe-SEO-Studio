@@ -12,6 +12,7 @@ import { competitionScore, competitorReport } from "@/lib/competitors";
 import { slugify } from "@/lib/markdown";
 import { getLearning } from "@/lib/learning";
 import { upsertKeywords, markKeywordUsed } from "@/lib/keywords";
+import { runProofing } from "@/lib/proofing";
 import type { HistoryItem, Opportunity, PostRow, PostStatus, QualityReport, SourceType } from "@/lib/db/types";
 
 export const STATUS_LABEL: Record<PostStatus, string> = {
@@ -122,6 +123,17 @@ export async function checkQuality(post: PostRow): Promise<QualityReport> {
   return runQuality(post, { others, contactUrl: company.contactUrl });
 }
 
+/** Grammar + originality checks of the current draft, then the quality gate (which reads their results). */
+export async function proofAndCheck(post: PostRow): Promise<{ post: PostRow; quality: QualityReport }> {
+  const proofing = await runProofing(post).catch((err) => {
+    console.error("[proofing]", err);
+    return null;
+  });
+  const next = proofing ? await savePost(post.id, { proofing }) : post;
+  const quality = await checkQuality(next);
+  return { post: await savePost(post.id, { quality }), quality };
+}
+
 export function canEdit(p: PostRow): boolean {
   return p.status === "brief" || p.status === "draft" || p.status === "changes_requested";
 }
@@ -161,8 +173,7 @@ export async function applyDraft(post: PostRow, actor: Actor): Promise<{ post: P
     facts_checked: false,
     history: [...post.history, historyItem(actor, "AI draft written", draft.model)],
   });
-  const quality = await checkQuality(next);
-  return { post: await savePost(post.id, { quality }), quality, model: draft.model };
+  return { ...(await proofAndCheck(next)), model: draft.model };
 }
 
 export async function applyRevision(post: PostRow, actor: Actor, note: string): Promise<{ post: PostRow; quality: QualityReport; model: string }> {
@@ -177,8 +188,7 @@ export async function applyRevision(post: PostRow, actor: Actor, note: string): 
     meta_description: out.meta_description || post.meta_description,
     history: [...post.history, historyItem(actor, "AI revision", out.model)],
   });
-  const quality = await checkQuality(next);
-  return { post: await savePost(post.id, { quality }), quality, model: out.model };
+  return { ...(await proofAndCheck(next)), model: out.model };
 }
 
 export async function applyCompetitors(post: PostRow, actor: Actor, urls: string[]): Promise<PostRow> {

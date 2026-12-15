@@ -11,6 +11,8 @@ import { buildJsonLd, jsonLdScript, type SchemaRefs } from "@/lib/jsonld";
 import { schemaRefs } from "@/lib/seofile";
 import { env } from "@/lib/env";
 import { serpEnabled } from "@/lib/sources/serpapi";
+import { webCheckRoom } from "@/lib/proofing";
+import { draftHash } from "@/lib/quality";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { CopyButton } from "@/components/CopyButton";
@@ -37,6 +39,10 @@ import {
   submitForApprovalAction,
   swapImageAction,
   ownImageAction,
+  proofreadAction,
+  grammarFixAction,
+  grammarIgnoreAction,
+  webCheckAction,
 } from "@/app/actions";
 import type { PostImage, PostRow, SafeUser } from "@/lib/db/types";
 
@@ -53,6 +59,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
   const audience = getAudience(post.audience)!;
   const step = stepIndex(post);
   const noAi = !env.geminiKey;
+  const webRoom = await webCheckRoom().catch(() => ({ ok: false, left: 0, why: "SerpApi usage unknown." }));
 
   return (
     <>
@@ -132,7 +139,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
           <CompetitorSection post={post} editable={editable} />
           <DraftSection post={post} editable={editable} noAi={noAi} />
           <ImagesSection post={post} editable={editable} noAi={noAi} />
-          <QualitySection post={post} />
+          <QualitySection post={post} editable={editable} webRoom={webRoom} />
           <SeoSection post={post} editable={editable} authorName={post.review?.submitted_by ?? user.name} refs={schemaRefs(company.oldSchema)} />
           <ApprovalSection post={post} user={user} editable={editable} />
           <PublishSection post={post} ready={ready.ready} missing={ready.missing} contactUrls={[company.contactUrl, company.bookingUrl]} />
@@ -695,7 +702,7 @@ function ImageCard({ img, postId, editable }: { img: PostImage; postId: string; 
 
 /* ------------------------------ 5. Quality ------------------------------ */
 
-function QualitySection({ post }: { post: PostRow }) {
+function QualitySection({ post, editable, webRoom }: { post: PostRow; editable: boolean; webRoom: { ok: boolean; left: number; why?: string } }) {
   const q = post.quality;
   return (
     <Section id="quality" num={5} title="Quality gate" hint={q ? `${q.words} words · checked ${fmtDate(q.checked_at)}` : "Runs after every save"}>
@@ -714,11 +721,166 @@ function QualitySection({ post }: { post: PostRow }) {
               </div>
             ))}
           </div>
+          <ProofingPanel post={post} editable={editable} webRoom={webRoom} />
         </>
       ) : (
         <div className="empty">Write the draft to run the checks.</div>
       )}
     </Section>
+  );
+}
+
+/** Grammar (LanguageTool) and originality results, with one-click fixes. */
+function ProofingPanel({ post, editable, webRoom }: { post: PostRow; editable: boolean; webRoom: { ok: boolean; left: number; why?: string } }) {
+  const pf = post.proofing;
+  const fresh = !!pf && pf.hash === draftHash(post.draft_md ?? "");
+  const g = pf?.grammar;
+  const o = pf?.originality;
+  const web = pf?.web && fresh && pf.web.hash === pf.hash ? pf.web : null;
+  const shown = (g?.issues ?? []).slice(0, 40);
+  return (
+    <div className="proof">
+      <div className="row between">
+        <h3 style={{ margin: 0 }}>Grammar and originality</h3>
+        <span className="hint">
+          {pf ? `${fresh ? "Checked" : "Draft changed since the check"} · ${fmtDate(pf.at)}` : "Not checked yet"} · free: LanguageTool + page comparison
+        </span>
+      </div>
+      {editable ? (
+        <ActionForm action={proofreadAction} className="row">
+          <input type="hidden" name="postId" value={post.id} />
+          <SubmitButton className="btn secondary sm" pending="Checking… (up to a minute)">
+            {pf ? "Check again" : "Check grammar and originality"}
+          </SubmitButton>
+          <span className="small faint">Runs by itself after every AI draft, AI revision and save.</span>
+        </ActionForm>
+      ) : null}
+
+      {o ? (
+        <div className="stack tight">
+          <div className="small">
+            <b>Originality:</b>{" "}
+            {o.error && !o.sources ? (
+              <span className="muted">could not run ({o.error})</span>
+            ) : (
+              <>
+                <span className={`badge ${o.percent >= 15 ? "bad" : o.percent >= 3 || o.matches.some((m) => m.kind !== "post") ? "warn" : "good"}`}>{o.percent}% matches other pages</span>{" "}
+                <span className="muted">
+                  compared with {o.sources} page(s): the top competitors, our most similar blog posts and the most similar drafts in the app{o.error ? ` (${o.error})` : ""}.
+                </span>
+              </>
+            )}
+          </div>
+          {o.matches.length ? (
+            <details>
+              <summary className="small">Pages with matching sentences ({o.matches.length})</summary>
+              <div className="stack tight" style={{ marginTop: 8 }}>
+                {o.matches.map((m, i) => (
+                  <div key={i} className="small">
+                    <span className="badge">{m.kind === "competitor" ? "Competitor" : m.kind === "site" ? "devvibe.com" : "Draft in the app"}</span>{" "}
+                    {m.url ? (
+                      <a href={m.url.startsWith("/") ? m.url : safeHref(m.url)} target={m.url.startsWith("/") ? undefined : "_blank"} rel="noreferrer">
+                        {m.title}
+                      </a>
+                    ) : (
+                      m.title
+                    )}{" "}
+                    <b>{m.percent}%</b>
+                    {m.examples.map((e, j) => (
+                      <div key={j} className="faint quote">
+                        “{e}”
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+          <div className="row small">
+            {editable && webRoom.ok ? (
+              <ActionForm action={webCheckAction}>
+                <input type="hidden" name="postId" value={post.id} />
+                <SubmitButton className="btn ghost sm" pending="Searching Google…">
+                  Search Google for 3 sentences
+                </SubmitButton>
+              </ActionForm>
+            ) : null}
+            <span className="faint">
+              {webRoom.ok ? `Optional wider check: uses 3 SerpApi searches (${webRoom.left} free this month after the reserve).` : webRoom.why}
+            </span>
+          </div>
+          {web ? (
+            web.matches.length ? (
+              <div className="stack tight small">
+                {web.matches.map((m, i) => (
+                  <div key={i}>
+                    <span className="badge bad">Found on {m.domain}</span>{" "}
+                    <a href={safeHref(m.url)} target="_blank" rel="noreferrer">
+                      {m.title}
+                    </a>
+                    <div className="faint quote">“{m.sentence}…”</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="small faint">Google: none of the {web.searched.length} sentences were found on other sites ({fmtDate(web.at)}).</span>
+            )
+          ) : null}
+        </div>
+      ) : null}
+
+      {g ? (
+        <div className="stack tight">
+          <div className="small">
+            <b>Grammar and spelling ({g.language}):</b>{" "}
+            {g.error ? <span className="muted">could not run ({g.error})</span> : g.total ? <span className={`badge ${g.total > 3 ? "warn" : "good"}`}>{g.total} issue(s)</span> : <span className="badge good">No mistakes found</span>}
+          </div>
+          {shown.length ? (
+            <div className="issues">
+              {shown.map((i) => (
+                <div key={i.id} className="issue">
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="badge">{i.category}</span>
+                    <span className="small">{i.message}</span>
+                  </div>
+                  <div className="small faint quote">
+                    {i.context.slice(0, i.start)}
+                    <mark className="err">{i.context.slice(i.start, i.start + i.length) || " "}</mark>
+                    {i.context.slice(i.start + i.length)}
+                  </div>
+                  {editable && fresh ? (
+                    <div className="row" style={{ gap: 6 }}>
+                      {i.anchor
+                        ? i.replacements.map((r) => (
+                            <ActionForm key={r} action={grammarFixAction}>
+                              <input type="hidden" name="postId" value={post.id} />
+                              <input type="hidden" name="issueId" value={i.id} />
+                              <input type="hidden" name="value" value={r} />
+                              <SubmitButton className="btn secondary sm" pending="Fixing…">
+                                {r ? `Use “${r}”` : "Remove it"}
+                              </SubmitButton>
+                            </ActionForm>
+                          ))
+                        : i.replacements.length
+                          ? <span className="small faint">Suggestion: {i.replacements.join(", ")} (change it in the draft)</span>
+                          : null}
+                      <ActionForm action={grammarIgnoreAction}>
+                        <input type="hidden" name="postId" value={post.id} />
+                        <input type="hidden" name="issueId" value={i.id} />
+                        <SubmitButton className="btn ghost sm" pending="…">
+                          Ignore
+                        </SubmitButton>
+                      </ActionForm>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+              {g.total > shown.length ? <span className="small faint">…and {g.total - shown.length} more. Fix these, then check again.</span> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
