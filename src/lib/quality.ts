@@ -15,6 +15,8 @@ export type QualityContext = {
   /** Titles of other posts in the app and pages on devvibe.com, for duplicate checks. */
   others: { title: string; url?: string }[];
   contactUrl: string;
+  /** The company's own figures (budget ranges, case study results): no source needed for these in tables. */
+  known?: string[];
 };
 
 /** Short fingerprint of the draft text (FNV-1a), to tell whether the grammar and originality checks are still current. */
@@ -43,6 +45,67 @@ export function tableStats(md: string): { count: number; broken: number } {
     if (bad) broken++;
   }
   return { count, broken };
+}
+
+/* ---------- figures in tables (prices, percentages, multipliers, durations, counts) ---------- */
+
+const FIGURE = new RegExp(
+  [
+    "[$€£₹]\\s?\\d[\\d.,]*\\s?[kKmMbB]?",
+    "\\d[\\d.,]*\\s?%",
+    "\\b\\d+(?:\\.\\d+)?\\s?[x×](?![a-z])",
+    "\\b\\d+(?:[.,]\\d+)?(?:\\s?(?:-|–|to)\\s?\\d+(?:[.,]\\d+)?)?\\s?(?:ms|milliseconds?|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|yrs?|k|m|bn|million|billion|users|devices|requests|transactions|employees|clients|projects|engineers)\\b",
+    "\\bsub-\\d+",
+  ].join("|"),
+  "gi",
+);
+
+/** Figures in one table cell; numbering ("1. Scoping"), years and names with numbers (IEC 62443, SOC 2, GPT-4o) are not figures. */
+function cellFigures(cell: string): string[] {
+  const text = cell
+    .replace(/^\s*\d+[.)]\s*/, "")
+    .replace(/\b100\s?%/g, " ") // "100% cloud uptime" means "fully", not a statistic
+    .replace(/\b(19|20)\d\d\b/g, " ")
+    .replace(/\b[A-Z][A-Za-z]*[\s-]?\d+[A-Za-z0-9.]*\b/g, " ");
+  return [...text.matchAll(FIGURE)].map((m) => m[0].replace(/\s+/g, " ").trim());
+}
+
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9$€£₹%.]+/g, "");
+
+/**
+ * Tables whose figures have no source: no [[VERIFY]] marker or external link in the table, the sentence
+ * before it or the lines right after it. `known` = text the company gave (budget ranges, case study
+ * results): figures found there are the company's own data and need no source.
+ */
+export function unsourcedTableFigures(md: string, known: string[] = []): { header: string; figures: string[]; end: number }[] {
+  const lines = (md ?? "").split("\n");
+  const knownText = plain(known.join(" "));
+  const sep = /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/;
+  const sourced = (s: string) => /\[\[VERIFY/i.test(s) || /\]\(https?:\/\/(?!(www\.)?devvibe\.com)[^)]+\)/i.test(s);
+  const out: { header: string; figures: string[]; end: number }[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (!sep.test(lines[i].trim()) || !lines[i - 1].includes("|")) continue;
+    let end = i;
+    while (end + 1 < lines.length && lines[end + 1].trim().startsWith("|")) end++;
+    const rows = lines.slice(i + 1, end + 1);
+    const figures = [...new Set(rows.flatMap((r) => r.split("|").flatMap(cellFigures)))].filter((f) => !knownText.includes(plain(f)));
+    // The lead-in sentence (up to 3 lines above the header, past blank lines), the table, and the 3 lines after it.
+    const around = [...lines.slice(Math.max(0, i - 4), i - 1), ...lines.slice(i - 1, end + 1), ...lines.slice(end + 1, end + 4)].join("\n");
+    if (figures.length && !sourced(around)) out.push({ header: lines[i - 1].replace(/\|/g, " ").replace(/\s+/g, " ").trim(), figures, end });
+    i = end;
+  }
+  return out;
+}
+
+/** After the AI writes, a [[VERIFY]] marker goes under each table with unsourced figures, so a person checks them before approval. */
+export function markTableFigures(md: string, known: string[] = []): string {
+  const issues = unsourcedTableFigures(md, known);
+  if (!issues.length) return md;
+  const lines = md.split("\n");
+  for (const t of [...issues].sort((a, b) => b.end - a.end)) {
+    lines.splice(t.end + 1, 0, "", `[[VERIFY: the figures in the table above (${t.figures.slice(0, 4).join(", ")}${t.figures.length > 4 ? ", …" : ""}): add a source, or compare in words]]`);
+  }
+  return lines.join("\n");
 }
 
 function check(id: string, label: string, status: QualityCheck["status"], detail: string, blocking = status === "fail"): QualityCheck {
@@ -199,9 +262,20 @@ export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_de
 
   // Tables: comparisons, costs, timelines and features read faster as a table (a warning, never blocking).
   const tables = tableStats(md);
+  const unsourced = unsourcedTableFigures(md, ctx.known);
   checks.push(
     tables.broken
       ? check("tables", "Tables", "warn", `${tables.broken} table(s) have rows with a different number of cells than the header. Fix them so they display correctly.`)
+      : unsourced.length
+        ? check(
+            "tables",
+            "Tables",
+            "warn",
+            `${unsourced.length} table(s) have figures without a source (${unsourced
+              .flatMap((t) => t.figures)
+              .slice(0, 4)
+              .join(", ")}). Check them, then add a source or a [[VERIFY]] note, or compare in words.`,
+          )
       : tables.count
         ? check("tables", "Tables", "pass", `${tables.count} table(s).`)
         : words >= 1200

@@ -4,7 +4,7 @@ import { getService, getSub } from "@/lib/taxonomy";
 import { newId, store } from "@/lib/db";
 import { getCompany } from "@/lib/settings";
 import { siteIndex } from "@/lib/site";
-import { runQuality } from "@/lib/quality";
+import { markTableFigures, runQuality } from "@/lib/quality";
 import { autocomplete } from "@/lib/sources";
 import { pool } from "@/lib/sources/http";
 import { generateBrief, generateDraft, reviseDraft } from "@/lib/writer";
@@ -120,7 +120,17 @@ export async function checkQuality(post: PostRow): Promise<QualityReport> {
     // A refresh is allowed to look like the page it refreshes.
     ...pages.filter((p) => (p.type === "post" || p.type === "service") && p.url.replace(/\/$/, "") !== refreshed).map((p) => ({ title: p.title, url: p.url })),
   ];
-  return runQuality(post, { others, contactUrl: company.contactUrl });
+  return runQuality(post, { others, contactUrl: company.contactUrl, known: knownFigures(company) });
+}
+
+/** Figures the company itself gave (budget ranges, case study results): tables may use them without a source. */
+function knownFigures(company: Awaited<ReturnType<typeof getCompany>>): string[] {
+  return [...company.budgetRanges, ...company.caseStudyList.map((c) => c.results)].filter(Boolean);
+}
+
+/** The AI's markdown, with a [[VERIFY]] note under each table whose figures have no source. */
+async function checkedTables(md: string): Promise<string> {
+  return markTableFigures(md, knownFigures(await getCompany()));
 }
 
 /** Grammar + originality checks of the current draft, then the quality gate (which reads their results). */
@@ -159,6 +169,7 @@ export async function applyBrief(post: PostRow, actor: Actor): Promise<PostRow> 
 
 export async function applyDraft(post: PostRow, actor: Actor): Promise<{ post: PostRow; quality: QualityReport; model: string }> {
   const draft = await generateDraft(post);
+  draft.markdown = await checkedTables(draft.markdown);
   const next = await savePost(post.id, {
     status: "draft",
     title: draft.title || post.title,
@@ -180,6 +191,7 @@ export async function applyRevision(post: PostRow, actor: Actor, note: string): 
   if (!post.draft_md) throw new Error("Write the draft first.");
   const report = post.quality ?? (await checkQuality(post));
   const out = await reviseDraft(post, report, note);
+  out.markdown = await checkedTables(out.markdown);
   const next = await savePost(post.id, {
     draft_md: out.markdown,
     // An automatic revision is still "what the AI wrote"; only people's edits count as human changes.

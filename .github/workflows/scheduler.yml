@@ -50,7 +50,12 @@ jobs:
             echo "== $service"
             # "|| code=timeout" keeps the loop going if one service is slow, so the others still get drafted.
             code=$(curl -s -o draft.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=draft&service=$service") || code="timeout"
-            if [ "$code" = "timeout" ]; then echo "No answer within 10 minutes (the app may still finish this draft)."; else head -c 1500 draft.json; echo; fi
+            if [ "$code" = "timeout" ]; then
+              # Slow, not broken: the free AI models can take over 10 minutes, and the app keeps working on the draft.
+              echo "::warning::$service: no answer within 10 minutes. The app keeps working and normally finishes this draft; check it in the app."
+              continue
+            fi
+            head -c 1500 draft.json; echo
             [ "$code" = "200" ] || failed=1
           done
           exit $failed
