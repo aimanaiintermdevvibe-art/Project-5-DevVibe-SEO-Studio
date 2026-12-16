@@ -7,7 +7,7 @@ import { can, endSession, ensureDemoUsers, findUserByEmail, hashPassword, requir
 import { logEvent, newId, store } from "@/lib/db";
 import { AUDIENCES, audienceForCountry, getAudience, nextSlot, slotLabel, type AudienceId } from "@/lib/audiences";
 import { getService, getSub, SERVICES, targetLabel } from "@/lib/taxonomy";
-import { applyBrief, applyCompetitors, applyDraft, applyRevision, canEdit, checkQuality, createPost, getPost, historyItem, proofAndCheck, savePost } from "@/lib/posts";
+import { applyBrief, applyCompetitors, applyDraft, applyRevision, canEdit, checkQuality, createPost, finishDraftText, getPost, historyItem, proofAndCheck, savePost } from "@/lib/posts";
 import { applyFix, ignoreKey, webCheck } from "@/lib/proofing";
 import { draftHash } from "@/lib/quality";
 import { learnBrandVoice, VOICE_SAMPLE_URLS } from "@/lib/writer";
@@ -471,6 +471,20 @@ export async function saveDraftAction(_: ActionState, fd: FormData): Promise<Act
     const next = await savePost(post.id, { draft_md: md, status: post.status === "brief" ? "draft" : post.status, history: [...post.history.slice(-60), historyItem(user, "Draft edited")] });
     const { quality } = await proofAndCheck(next);
     return `Saved. Quality ${quality.score}/100 · ${quality.proofMarkers} proof and ${quality.verifyMarkers} fact markers left.`;
+  });
+}
+
+/** Applies the link rules to the current draft (no AI): 3+ related internal pages, an authority source, nothing to software companies or tech sites. */
+export async function fixLinksAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    if (!post.draft_md) throw new Error("Write the draft first.");
+    const { md, changes } = await finishDraftText(post.draft_md, post);
+    if (md === post.draft_md) return "Links already follow the rules: 3+ related DevVibe pages and an authority source.";
+    const next = await savePost(post.id, { draft_md: md, history: [...post.history.slice(-60), historyItem(user, "Links checked", changes.join("; ").slice(0, 300))] });
+    await proofAndCheck(next);
+    return `Done: ${changes.join("; ")}.`;
   });
 }
 

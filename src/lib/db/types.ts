@@ -99,6 +99,10 @@ export type Brief = {
   meta_description: string;
   /** Tables the draft should contain (only where the content is really tabular). Older briefs have none. */
   tables?: BriefTable[];
+  /** The English Wikipedia article that best explains the post's core concept (chosen by the AI). */
+  wikipedia_topic?: string;
+  /** Authority sources the app verified for this post (e.g. that Wikipedia article), for the writer to link. */
+  sources?: { title: string; url: string }[];
   /** Budget range of the reader this post is written for (one of the company's ranges, or "Any"). */
   budget_range?: string;
   model?: string;

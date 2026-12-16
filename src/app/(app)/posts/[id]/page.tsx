@@ -45,6 +45,7 @@ import {
   grammarIgnoreAction,
   webCheckAction,
   altKeywordsAction,
+  fixLinksAction,
 } from "@/app/actions";
 import type { PostImage, PostRow, SafeUser } from "@/lib/db/types";
 
@@ -557,6 +558,15 @@ function DraftSection({ post, editable, noAi }: { post: PostRow; editable: boole
                 <span className="small muted">Start over from the brief (replaces the current text).</span>
                 <SubmitButton className="btn ghost sm" pending="Rewriting…" disabled={noAi} confirm="Replace the whole draft with a new AI draft?">
                   Rewrite from brief
+                </SubmitButton>
+              </ActionForm>
+              <ActionForm action={fixLinksAction} className="stack tight">
+                <input type="hidden" name="postId" value={post.id} />
+                <span className="small muted">
+                  Links: at least 3 related DevVibe pages and 1 authority source (government, university or Wikipedia); removes links to software companies and tech sites. No AI.
+                </span>
+                <SubmitButton className="btn ghost sm" pending="Checking links…">
+                  Fix links
                 </SubmitButton>
               </ActionForm>
             </div>

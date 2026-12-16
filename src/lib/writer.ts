@@ -33,6 +33,7 @@ const BRIEF_SCHEMA: JsonSchema = {
     proof_needed: strArr,
     facts_to_verify: strArr,
     tables: { type: "array", items: { type: "object", properties: { section: str, purpose: str, columns: strArr }, required: ["section", "purpose", "columns"] } },
+    wikipedia_topic: str,
     slug: str,
     meta_title: str,
     meta_description: str,
@@ -40,7 +41,7 @@ const BRIEF_SCHEMA: JsonSchema = {
   },
   required: [
     "title_options", "primary_keyword", "secondary_keywords", "search_intent", "reader", "angle", "evergreen_angle", "quick_answer",
-    "outline", "faqs", "internal_links", "cta", "proof_needed", "facts_to_verify", "tables", "slug", "meta_title", "meta_description", "budget_range",
+    "outline", "faqs", "internal_links", "cta", "proof_needed", "facts_to_verify", "tables", "wikipedia_topic", "slug", "meta_title", "meta_description", "budget_range",
   ],
 };
 
@@ -169,7 +170,8 @@ Rules:
 - quick_answer: 40-60 words that directly answer the main question (for search snippets and AI assistants).
 - outline: 6-9 H2 sections in a logical buyer journey (problem → options → how to decide → how DevVibe helps → mistakes → FAQs). Cover what competitors cover and add what they miss.
 - faqs: 4-5 real buyer questions (use "people also ask" when given).
-- internal_links: 3-6 from the list, with natural anchor text and where to place them. Always include the service page and the contact page.
+- internal_links: 4-7 from the list, with natural anchor text and where to place them: the service page, at least 2 more related articles or projects, and the contact page.
+- wikipedia_topic: the exact title of the English Wikipedia article that best explains the post's core concept (e.g. "Industrial internet of things", "Enterprise application integration", "Intelligent agent"). A concept, never a company or product.
 - proof_needed: where a real DevVibe result, number or quote should appear (name the matching case study when one fits).
 - cta.offer: the next step in plain words (no discounts or invented offers).
 - budget_range: one of ${[...c.ranges, "Any"].map((r) => `"${r}"`).join(", ")}: the client budget this reader most likely has.
@@ -194,14 +196,16 @@ function rules(c: Ctx, post: PostRow): string {
 - Do NOT include an H1; the title is separate. Use ## for sections and ### for sub-points.
 - Start with a 2-3 sentence intro, then a "## Quick answer" section of 40-60 words.
 - Use the primary keyword "${post.primary_keyword ?? post.brief?.primary_keyword}" in the first 100 words, in one H2 and naturally 3-6 times in total. Use synonyms and the secondary keywords instead of repeating it.
-- Add internal links as markdown links using ONLY the URLs from the internal links list. Link the service page early and the contact page in the CTAs.
+- Internal links: at least 3 links to related DevVibe pages (the service page early, plus related articles or projects), spread through the body with natural anchor text, and the contact page in the CTAs. Use ONLY URLs from the internal links list; never invent a DevVibe URL.
+- External links: at least 1, only to authority sources: government sites, universities, Wikipedia, intergovernmental bodies (UN, OECD, World Bank, EU, WHO, ITU) or international standards bodies (ISO, IEC, IEEE). Never link to software companies, vendors, SaaS products, cloud providers, consultancies, analysts, agencies, or tech news and blog sites. Use only pages you are sure exist; the authority source given above is checked and safe to use.
+- No images or image markdown (![...](...)) in the text: the app adds checked images afterwards.
 - Two CTAs: one mid-article (short blockquote-style paragraph) and one at the end, linking to ${c.contactUrl}${c.quickContact !== "none yet" ? ` (you may also mention: ${c.quickContact})` : ""}. ${c.cta}
 - ${
     c.hasCases
       ? "Use the company's case studies as proof where they fit: their problem, solution and numbers, exactly as given. A case study without results is proof of the work only: never add numbers to it. Name the client only when allowed; otherwise describe them (e.g. \"a logistics company in Texas\"). Where proof is needed and no case study fits, write [[PROOF: what to add]] (1-2 at most)."
       : "Where a real DevVibe result, number, client quote or project detail belongs, write [[PROOF: what to add]]. Add 2-3 of these."
   } Never invent client names or results.
-- For any statistic or claim that needs a source, write it with [[VERIFY: claim and suggested source]] right after it. Only cite external sources you are sure exist, as markdown links.
+- For any statistic or claim that needs a source, write it with [[VERIFY: claim and suggested source]] right after it, unless an authority source link backs it.
 - End with "## FAQs" containing 4-5 questions as ### headings with 2-4 sentence answers.
 - ${
     post.brief?.tables?.length
@@ -250,6 +254,7 @@ ${c.proof}
 PROOF NEEDED: ${b.proof_needed.join(" | ")}
 FACTS TO VERIFY: ${b.facts_to_verify.join(" | ")}
 ${b.tables?.length ? `TABLES TO INCLUDE (section | what it shows | columns):\n${b.tables.map((t) => `- ${t.section} | ${t.purpose} | ${t.columns.join(", ")}`).join("\n")}` : ""}
+${b.sources?.length ? `AUTHORITY SOURCE (checked; link it where the concept is first explained):\n${b.sources.map((s) => `- [${s.title}](${s.url})`).join("\n")}` : ""}
 TOPIC CONTEXT: ${post.topic}
 ${sourceDesc(post)}
 ${post.extra_instructions ? `EXTRA INSTRUCTIONS FROM THE TEAM: ${post.extra_instructions}` : ""}

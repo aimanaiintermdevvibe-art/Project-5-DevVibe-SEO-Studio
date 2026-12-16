@@ -1,6 +1,7 @@
 import { countMarkers, headings, mdLinks, paragraphs, plainText, slugify, wordCount } from "@/lib/markdown";
 import { normalize, similarity } from "@/lib/scoring";
 import { altHasKeyword } from "@/lib/alt";
+import { linkStats } from "@/lib/linkrules";
 import type { PostRow, QualityCheck, QualityReport } from "@/lib/db/types";
 
 /** Phrases that make text read as generic AI output. */
@@ -198,16 +199,23 @@ export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_de
 
   // Links
   const links = mdLinks(md);
-  const internal = links.filter((l) => /^https?:\/\/(www\.)?devvibe\.com/.test(l.url));
+  // Related DevVibe pages (service page, articles, projects); the contact and home pages do not count (lib/linkrules.ts).
+  const ls = linkStats(md, [ctx.contactUrl]);
   checks.push(
-    internal.length === 0
-      ? check("internal-links", "Internal links", "fail", "No links to devvibe.com. Add the service page and 2+ related pages.")
-      : internal.length < 3
-        ? check("internal-links", "Internal links", "warn", `${internal.length} internal link(s). Aim for 3–6.`)
-        : check("internal-links", "Internal links", "pass", `${internal.length} internal links.`),
+    ls.related === 0
+      ? check("internal-links", "Internal links", "fail", "No links to related DevVibe pages. Add the service page and 2+ related articles or projects (the contact page does not count).")
+      : ls.related < 3
+        ? check("internal-links", "Internal links", "warn", `${ls.related} related internal page(s) linked. Link at least 3 (service page, related articles or projects); the contact page does not count.`)
+        : check("internal-links", "Internal links", "pass", `${ls.related} related DevVibe pages linked.`),
   );
-  const external = links.filter((l) => !/devvibe\.com/.test(l.url));
-  checks.push(external.length ? check("sources", "Sources cited", "pass", `${external.length} external source link(s).`) : check("sources", "Sources cited", "warn", "No external sources. Cite 1–3 trusted sources for facts and numbers."));
+  // External sources: authority sites only (government, universities, Wikipedia, intergovernmental and standards bodies).
+  checks.push(
+    ls.other.length
+      ? check("sources", "Authority source", "warn", `Links to ${ls.other.slice(0, 3).join(", ")}: not authority sites. Use government, university or Wikipedia pages instead; never software companies or tech sites.`)
+      : ls.authority.length
+        ? check("sources", "Authority source", "pass", `Authority source(s): ${ls.authority.slice(0, 3).join(", ")}.`)
+        : check("sources", "Authority source", "warn", "No authority source yet. Link a government, university or Wikipedia page that backs a key fact."),
+  );
 
   // Conversion
   const contactHost = ctx.contactUrl.replace(/\/$/, "");

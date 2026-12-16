@@ -1,9 +1,11 @@
 import "server-only";
 import { getAudience, type AudienceId } from "@/lib/audiences";
-import { getService, getSub } from "@/lib/taxonomy";
+import { SERVICES, getService, getSub } from "@/lib/taxonomy";
 import { newId, store } from "@/lib/db";
 import { getCompany } from "@/lib/settings";
-import { siteIndex } from "@/lib/site";
+import { linkCandidates, siteIndex } from "@/lib/site";
+import { enforceLinks, wikipediaArticle } from "@/lib/links";
+import { normUrl } from "@/lib/linkrules";
 import { markTableFigures, runQuality } from "@/lib/quality";
 import { autocomplete } from "@/lib/sources";
 import { pool } from "@/lib/sources/http";
@@ -128,9 +130,29 @@ function knownFigures(company: Awaited<ReturnType<typeof getCompany>>): string[]
   return [...company.budgetRanges, ...company.caseStudyList.map((c) => c.results)].filter(Boolean);
 }
 
-/** The AI's markdown, with a [[VERIFY]] note under each table whose figures have no source. */
-async function checkedTables(md: string): Promise<string> {
-  return markTableFigures(md, knownFigures(await getCompany()));
+/**
+ * The AI's markdown made to follow the rules the app enforces itself: links (at least 3 related internal
+ * pages, at least one authority source, nothing to software companies or tech sites, no invented URLs or
+ * images; lib/links.ts) and a [[VERIFY]] note under each table whose figures have no source.
+ */
+export async function finishDraftText(md: string, post: PostRow): Promise<{ md: string; changes: string[] }> {
+  const [company, pages] = await Promise.all([getCompany(), siteIndex().catch(() => [])]);
+  const service = getService(post.service)!;
+  const sub = getSub(post.service, post.sub_service);
+  const titleOf = new Map(pages.map((p) => [normUrl(p.url), p.title]));
+  const planned = (post.brief?.internal_links ?? []).map((l) => ({ url: l.url, title: titleOf.get(normUrl(l.url)) ?? l.anchor, anchor: l.anchor }));
+  const site = linkCandidates(pages, service, sub, post.topic).map((c) => ({ url: c.url, title: c.title }));
+  const { md: linked, changes } = await enforceLinks(md, {
+    pages: new Set([...pages.map((p) => p.url), ...SERVICES.map((s) => s.pageUrl)].map(normUrl)),
+    candidates: [...planned, ...site],
+    contactUrls: [company.contactUrl, company.bookingUrl].filter(Boolean),
+    wikiTerms: [post.brief?.wikipedia_topic, ...(sub?.terms.slice(0, 3) ?? []), sub?.name, post.primary_keyword, service.name].filter((t): t is string => !!t),
+    sources: post.brief?.sources,
+    avoid: [post.primary_keyword ?? ""],
+  });
+  const final = markTableFigures(linked, knownFigures(company));
+  if (final !== linked) changes.push("[[VERIFY]] note added under a table with unsourced figures");
+  return { md: final, changes };
 }
 
 /** Grammar + originality checks of the current draft, then the quality gate (which reads their results). */
@@ -152,6 +174,10 @@ export function canEdit(p: PostRow): boolean {
 
 export async function applyBrief(post: PostRow, actor: Actor): Promise<PostRow> {
   const brief = await generateBrief(post);
+  // The Wikipedia article the AI named is checked (free API), so the writer gets a source that exists.
+  const sub = getSub(post.service, post.sub_service);
+  const wiki = await wikipediaArticle([brief.wikipedia_topic, ...(sub?.terms.slice(0, 2) ?? []), brief.primary_keyword].filter((t): t is string => !!t)).catch(() => null);
+  if (wiki) brief.sources = [{ title: wiki.title, url: wiki.url }];
   const title = brief.title_options[0] ?? post.topic;
   const next = await savePost(post.id, {
     brief,
@@ -169,7 +195,8 @@ export async function applyBrief(post: PostRow, actor: Actor): Promise<PostRow> 
 
 export async function applyDraft(post: PostRow, actor: Actor): Promise<{ post: PostRow; quality: QualityReport; model: string }> {
   const draft = await generateDraft(post);
-  draft.markdown = await checkedTables(draft.markdown);
+  const finished = await finishDraftText(draft.markdown, post);
+  draft.markdown = finished.md;
   const next = await savePost(post.id, {
     status: "draft",
     title: draft.title || post.title,
@@ -182,7 +209,11 @@ export async function applyDraft(post: PostRow, actor: Actor): Promise<{ post: P
     draft_model: draft.model,
     linkedin_post: draft.linkedin_post,
     facts_checked: false,
-    history: [...post.history, historyItem(actor, "AI draft written", draft.model)],
+    history: [
+      ...post.history,
+      historyItem(actor, "AI draft written", draft.model),
+      ...(finished.changes.length ? [historyItem(actor, "Links checked", finished.changes.join("; ").slice(0, 300))] : []),
+    ],
   });
   return { ...(await proofAndCheck(next)), model: draft.model };
 }
@@ -191,14 +222,19 @@ export async function applyRevision(post: PostRow, actor: Actor, note: string): 
   if (!post.draft_md) throw new Error("Write the draft first.");
   const report = post.quality ?? (await checkQuality(post));
   const out = await reviseDraft(post, report, note);
-  out.markdown = await checkedTables(out.markdown);
+  const finished = await finishDraftText(out.markdown, post);
+  out.markdown = finished.md;
   const next = await savePost(post.id, {
     draft_md: out.markdown,
     // An automatic revision is still "what the AI wrote"; only people's edits count as human changes.
     ...(actor.id === null ? { ai_draft_md: out.markdown } : {}),
     meta_title: out.meta_title || post.meta_title,
     meta_description: out.meta_description || post.meta_description,
-    history: [...post.history, historyItem(actor, "AI revision", out.model)],
+    history: [
+      ...post.history,
+      historyItem(actor, "AI revision", out.model),
+      ...(finished.changes.length ? [historyItem(actor, "Links checked", finished.changes.join("; ").slice(0, 300))] : []),
+    ],
   });
   return { ...(await proofAndCheck(next)), model: out.model };
 }
