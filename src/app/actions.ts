@@ -24,7 +24,8 @@ import { upsertKeywords } from "@/lib/keywords";
 import { parseSeoFile } from "@/lib/seofile";
 import { gscStatus } from "@/lib/gsc";
 import { slugify } from "@/lib/markdown";
-import { applyImages, swapImage } from "@/lib/images";
+import { applyImages, keywordAlts, swapImage } from "@/lib/images";
+import { retargetFeaturedAlt } from "@/lib/alt";
 import { caseStudiesFromHtml, unzipHtml, type HtmlFile } from "@/lib/caseimport";
 import { geminiStatus } from "@/lib/gemini";
 import { env } from "@/lib/env";
@@ -389,6 +390,19 @@ async function updateImages(postId: string, user: SafeUser, action: string, fn: 
   return savePost(post.id, { quality: await checkQuality(next) });
 }
 
+/** Adds the focus keyword to the featured image's alt text and each section's keyword to the others (no AI). */
+export async function altKeywordsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const post = await loadEditable(s(fd, "postId"));
+    const r = keywordAlts(post);
+    if (!r) throw new Error("No images yet. Use “Find images” first.");
+    const next = await savePost(post.id, { images: r.images, history: [...post.history.slice(-60), historyItem(user, "Alt texts", `${r.changed} updated with keywords`)] });
+    await savePost(post.id, { quality: await checkQuality(next) });
+    return r.changed ? `${r.changed} alt text(s) now carry their keyword.` : "Every alt text already carries its keyword.";
+  });
+}
+
 export async function findImagesAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return attempt(async () => {
     const user = await requireUser();
@@ -545,13 +559,16 @@ export async function saveSeoAction(_: ActionState, fd: FormData): Promise<Actio
   return attempt(async () => {
     const user = await requireUser();
     const post = await loadEditable(s(fd, "postId"));
+    const keyword = s(fd, "primary_keyword").toLowerCase() || post.primary_keyword;
     const next = await savePost(post.id, {
       title: s(fd, "title") || post.title,
       meta_title: s(fd, "meta_title"),
       meta_description: s(fd, "meta_description"),
       slug: slugify(s(fd, "slug")),
-      primary_keyword: s(fd, "primary_keyword").toLowerCase() || post.primary_keyword,
+      primary_keyword: keyword,
       linkedin_post: s(fd, "linkedin_post"),
+      // The featured image's alt text always carries the focus keyword, so it follows a new keyword.
+      ...(post.images && keyword && keyword !== post.primary_keyword ? { images: retargetFeaturedAlt(post.images, post.primary_keyword, keyword) } : {}),
       history: [...post.history, historyItem(user, "SEO fields edited")],
     });
     if (next.draft_md) await savePost(post.id, { quality: await checkQuality(next) });

@@ -1,5 +1,6 @@
 import { countMarkers, headings, mdLinks, paragraphs, plainText, slugify, wordCount } from "@/lib/markdown";
 import { normalize, similarity } from "@/lib/scoring";
+import { altHasKeyword } from "@/lib/alt";
 import type { PostRow, QualityCheck, QualityReport } from "@/lib/db/types";
 
 /** Phrases that make text read as generic AI output. */
@@ -214,12 +215,22 @@ export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_de
   const featured = imgs.some((i) => i.role === "featured" && i.status === "ready");
   const inlineReady = imgs.filter((i) => i.role === "inline" && i.status === "ready").length;
   const noAlt = imgs.filter((i) => i.status === "ready" && !i.alt?.trim()).length;
+  // Alt keywords: the featured image carries the focus keyword, every body image its section's keyword (lib/alt.ts).
+  const featuredImg = imgs.find((i) => i.role === "featured" && i.status === "ready");
+  const featuredNoKw = !!featuredImg && !altHasKeyword(featuredImg.alt, post.primary_keyword ?? "");
+  const inlineNoKw = imgs.filter((i) => i.role === "inline" && i.status === "ready" && i.keyword && !altHasKeyword(i.alt, i.keyword)).length;
+  const altNote = [featuredNoKw ? "the featured image's alt text misses the focus keyword" : "", inlineNoKw ? `${inlineNoKw} body image alt text(s) miss their section keyword` : ""].filter(Boolean).join("; ");
   checks.push(
     !imgs.length
       ? check("images", "Images", "warn", `No images yet. Use “Find images” to add a featured image and ${expected} in the body.`)
-      : !featured || inlineReady < expected - 1 || noAlt
-        ? check("images", "Images", "warn", `${featured ? "Featured image set" : "No featured image yet"}; ${inlineReady} of ${expected} body images${noAlt ? `; ${noAlt} without alt text` : ""}. Add the missing ones in the Images section.`)
-        : check("images", "Images", "pass", `Featured image + ${inlineReady} body images, all with alt text.`),
+      : !featured || inlineReady < expected - 1 || noAlt || altNote
+        ? check(
+            "images",
+            "Images",
+            "warn",
+            `${featured ? "Featured image set" : "No featured image yet"}; ${inlineReady} of ${expected} body images${noAlt ? `; ${noAlt} without alt text` : ""}${altNote ? `; ${altNote} (use “Add keywords to alt texts”)` : ""}. Fix it in the Images section.`,
+          )
+        : check("images", "Images", "pass", `Featured image + ${inlineReady} body images; every alt text carries its keyword.`),
   );
 
   // Grammar and originality (results of lib/proofing.ts, which runs after every AI draft, revision and save)

@@ -275,6 +275,8 @@ export type PostImage = {
   /** Diagram spec as JSON (lib/diagram.ts: steps, layers or compare), drawn by the app. */
   diagram?: string;
   alt: string;
+  /** Keyword the alt text carries: the focus keyword (featured image) or the section's main keyword (lib/alt.ts). */
+  keyword?: string;
   caption?: string;
   /** SEO file name without extension. */
   filename: string;

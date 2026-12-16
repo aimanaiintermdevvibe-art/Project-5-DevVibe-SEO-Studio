@@ -2,6 +2,7 @@ import "server-only";
 import { env } from "@/lib/env";
 import { generateJson, getUsage } from "@/lib/gemini";
 import { cached, store, storePublicFile } from "@/lib/db";
+import { altWithKeyword } from "@/lib/alt";
 import { plainText, slugify, wordCount } from "@/lib/markdown";
 import { checkQuality, historyItem, savePost, type Actor } from "@/lib/posts";
 import { DIAGRAM_TYPES, ICON_NAMES, PALETTES, diagramUrl, renderDiagram, validSpec, type DiagramSpec } from "@/lib/diagram";
@@ -106,7 +107,7 @@ async function retrying<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
 
 /* ------------------------------ plan ------------------------------ */
 
-type PlanSlot = { after_index?: number; kind: "photo" | "diagram"; brief: string; query: string; alt: string; caption: string; filename: string };
+type PlanSlot = { after_index?: number; kind: "photo" | "diagram"; brief: string; query: string; keyword?: string; alt: string; caption: string; filename: string };
 
 type Section = { index: number; title: string; text: string; full: string; hasTable: boolean };
 
@@ -139,12 +140,15 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
       kind: { type: "string", enum: ["photo", "diagram"] },
       brief: { type: "string" },
       query: { type: "string" },
+      keyword: { type: "string" },
       alt: { type: "string" },
       caption: { type: "string" },
       filename: { type: "string" },
     },
-    required: ["kind", "brief", "query", "alt", "caption", "filename"],
+    required: ["kind", "brief", "query", "keyword", "alt", "caption", "filename"],
   };
+  const focus = post.primary_keyword || post.brief?.primary_keyword || post.topic;
+  const secondary = (post.brief?.secondary_keywords ?? []).slice(0, 12);
   const { data } = await generateJson<{ featured: PlanSlot; inline: PlanSlot[] }>({
     purpose: "image",
     temperature: 0.3,
@@ -153,7 +157,8 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
       "You are the photo editor and technical illustrator of DevVibe, a B2B software engineering company. You choose images that help a reader understand the article. Never decorative or generic images (no handshakes, lightbulbs, abstract 'innovation', puzzle pieces or random people at laptops unless the section is about that).",
     prompt: [
       `ARTICLE: "${post.title ?? post.topic}"`,
-      `Main keyword: ${post.primary_keyword ?? "-"}`,
+      `Focus keyword: ${focus}`,
+      `Secondary keywords: ${secondary.join(", ") || "-"}`,
       `Sections (number. heading: start of the text; "[has a table]" means it already shows a table, so never a diagram there):\n${secs.map((s) => `${s.index}. ${s.title}${s.hasTable ? " [has a table]" : ""}: ${s.text}`).join("\n")}`,
       `Plan exactly 1 featured image and ${want} in-body images.`,
       "Featured image: kind photo, a real-world scene that shows the article's subject (landscape, no text in the image).",
@@ -164,7 +169,8 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
       `kind: diagram when the section explains a process, workflow, architecture, layers, steps, a timeline, a cycle, a migration path, a comparison or pros and cons, or lists benefits, features, use cases or components; otherwise photo. Use 1-${MAX_DIAGRAMS} diagrams when such sections exist (most technical articles have them).`,
       "brief: one concrete sentence saying exactly what must be visible (objects, setting, action; for a diagram: what it shows).",
       "query: 2-4 plain words a stock photo site understands, describing a visible scene (e.g. 'robot arm factory', 'developers code review', 'warehouse barcode scanner'). No brand names, no abstract words. Also give one for diagrams (used if the diagram cannot be drawn).",
-      "alt: describes the image for a blind reader in max 120 characters; include the main keyword only if it fits naturally.",
+      `keyword: the featured image's keyword is the focus keyword "${focus}". For each in-body image, the main keyword of its section's topic: a 2-5 word lowercase phrase people search; use a secondary keyword when one matches the section, otherwise the section's own topic phrase; not the focus keyword unless the section is about it.`,
+      "alt: describes the image for a blind reader in max 120 characters and contains its keyword word for word inside a natural sentence (it need not come first). Examples: keyword 'ai agent development' -> 'AI agent development team reviewing an agent workflow on a monitor'; keyword 'build a saas product' -> 'Engineers mapping out how to build a SaaS product on a whiteboard'. Write acronyms in capitals (AI, SaaS, USA). One keyword only, never a list of keywords.",
       "caption: max 90 characters, adds meaning (not a repeat of the alt text).",
       "filename: lowercase words joined by hyphens, keyword first, max 6 words, no extension.",
     ].join("\n\n"),
@@ -175,7 +181,7 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
 /* ------------------------------ diagrams (drawn by the app) ------------------------------ */
 
 /** One Gemini call: the section as a Napkin-style infographic (the AI picks the layout and the icons). */
-async function writeDiagram(post: PostRow, sec: Section, v: Visuals): Promise<{ spec: DiagramSpec; brief: string; alt: string; caption: string } | null> {
+async function writeDiagram(post: PostRow, sec: Section, v: Visuals, keyword?: string): Promise<{ spec: DiagramSpec; brief: string; alt: string; caption: string } | null> {
   const advice = layoutAdvice(v);
   const s = { type: "string" };
   const item = { type: "object", properties: { label: s, detail: s, icon: { type: "string", enum: ICON_NAMES } }, required: ["label"] };
@@ -221,7 +227,7 @@ async function writeDiagram(post: PostRow, sec: Section, v: Visuals): Promise<{ 
       advice.text,
       "Give each item the icon from the list that best matches its meaning; leave icon empty if none fits.",
       "Keep the text short, it must fit small cards: labels max 4 words; details, values and points are short phrases of max 8 words (not full sentences); center max 4 words; title max 8 words.",
-      "brief: one sentence saying what the diagram shows. alt: max 120 characters. caption: max 90 characters.",
+      `brief: one sentence saying what the diagram shows. alt: max 120 characters, says what the diagram shows${keyword ? ` and contains "${keyword}" word for word inside a natural sentence (acronyms in capitals)` : ""}. caption: max 90 characters.`,
     ].join("\n"),
   });
   let spec = validSpec(data);
@@ -246,7 +252,7 @@ async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undef
       aiError = true;
       break;
     }
-    d = await retrying(() => writeDiagram(post, sec, v)).catch((err) => {
+    d = await retrying(() => writeDiagram(post, sec, v, img.keyword)).catch((err) => {
       failure = err instanceof Error ? err.message.slice(0, 140) : String(err);
       aiError = true;
       console.error("[images] diagram", failure);
@@ -263,7 +269,8 @@ async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undef
       kind: "diagram",
       diagram: JSON.stringify(d.spec),
       brief: d.brief?.trim() || img.brief,
-      alt: d.alt?.trim().slice(0, 125) || img.alt,
+      // The diagram's own alt text, carrying the section's keyword like every in-body image.
+      alt: altWithKeyword(d.alt?.trim() || img.alt, img.keyword),
       caption: d.caption?.trim().slice(0, 120) || img.caption,
       status: "ready",
       retry: undefined,
@@ -542,8 +549,38 @@ async function sourcePhoto(img: PostImage, post: PostRow, v: Visuals): Promise<P
 
 /* ------------------------------ public ------------------------------ */
 
-function toImage(p: PlanSlot, role: PostImage["role"], id: string, secs: { index: number; title: string }[], keyword: string): PostImage {
+/**
+ * A section's main keyword when the AI gave none: a secondary keyword found in its heading (or else its text),
+ * otherwise the heading's own topic words ("How to Evaluate a Robotics Software Company" → "evaluate a robotics software").
+ */
+export function sectionKeyword(sec: { title: string; text?: string } | undefined, secondary: string[]): string {
+  if (!sec) return "";
+  const n = (s: string) => ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+  const title = n(sec.title);
+  const body = n(sec.text ?? "");
+  const found = secondary.find((k) => n(k).trim() && title.includes(n(k))) ?? secondary.find((k) => n(k).trim() && body.includes(n(k)));
+  if (found) return found.toLowerCase().trim();
+  const words = sec.title
+    .toLowerCase()
+    .replace(/[:?!.].*$/, "")
+    .replace(/^((how to|how do you|what is|what are|why|when|where|which|the|a|an|\d+[.)]?|20\d\d)\s+)+/g, "")
+    .replace(/\s+(in|for)\s+20\d\d$/, "")
+    .split(/\s+/)
+    .slice(0, 5);
+  // Never end on a joining word ("…when outsourcing saas and" → "…when outsourcing saas").
+  while (words.length > 2 && /^(and|or|when|for|to|with|in|of|the|a|an|on|vs|your|our)$/.test(words[words.length - 1])) words.pop();
+  return words.join(" ").trim();
+}
+
+/** Alt keyword of a spot: the focus keyword for the featured image, the section's main keyword for the others. */
+function spotKeyword(role: PostImage["role"], focus: string, aiKeyword: string | undefined, sec: Section | undefined, secondary: string[]): string {
+  const k = role === "featured" ? focus : aiKeyword?.trim() || sectionKeyword(sec, secondary);
+  return k.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 60);
+}
+
+function toImage(p: PlanSlot, role: PostImage["role"], id: string, secs: Section[], keyword: string, secondary: string[]): PostImage {
   const sec = role === "inline" ? secs.find((s) => s.index === p.after_index) : undefined;
+  const kw = spotKeyword(role, keyword, p.keyword, sec, secondary);
   return {
     id,
     role,
@@ -552,7 +589,8 @@ function toImage(p: PlanSlot, role: PostImage["role"], id: string, secs: { index
     afterIndex: sec?.index,
     brief: p.brief.trim(),
     query: p.query.trim(),
-    alt: p.alt.trim().slice(0, 125),
+    alt: altWithKeyword(p.alt, kw),
+    ...(kw ? { keyword: kw } : {}),
     caption: p.caption?.trim().slice(0, 120) || undefined,
     filename: slugify(p.filename || `${keyword} ${id}`).slice(0, 60) || id,
     status: "missing",
@@ -615,7 +653,8 @@ export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: 
   if ((await checksLeft()) < 2) throw new Error("Today's image-check limit is used. Try again tomorrow (or raise GEMINI_IMAGE_CHECKS_PER_DAY).");
   const secs = sections(post.draft_md);
   const plan = await retrying(() => planImages(post));
-  const keyword = post.primary_keyword ?? post.topic;
+  const keyword = post.primary_keyword || post.brief?.primary_keyword || post.topic;
+  const secondary = post.brief?.secondary_keywords ?? [];
   const seen = new Set<number>();
   const inlinePlan = plan.inline.filter((p) => {
     const sec = secs.find((s) => s.index === p.after_index);
@@ -623,7 +662,7 @@ export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: 
     seen.add(sec.index);
     return true;
   });
-  const planned = [toImage(plan.featured, "featured", "featured", secs, keyword), ...inlinePlan.map((p, i) => toImage(p, "inline", `img-${i + 1}`, secs, keyword))];
+  const planned = [toImage(plan.featured, "featured", "featured", secs, keyword, secondary), ...inlinePlan.map((p, i) => toImage(p, "inline", `img-${i + 1}`, secs, keyword, secondary))];
 
   // At most 1 diagram (saves AI calls); and technical posts get one: if the plan has none, the in-body spot
   // whose section explains a process, steps, an architecture or a comparison becomes a diagram.
@@ -682,6 +721,28 @@ export async function swapImage(post: PostRow, id: string): Promise<PostImages> 
     }),
   );
   return { ...images, items };
+}
+
+/* ------------------------------ alt text keywords ------------------------------ */
+
+/**
+ * Puts the right keyword into every image's alt text, for images chosen before this rule or edited since:
+ * the featured image gets the focus keyword, each in-body image its section's main keyword. No AI calls.
+ */
+export function keywordAlts(post: PostRow): { images: PostImages; changed: number } | null {
+  if (!post.images) return null;
+  const focus = (post.primary_keyword || post.brief?.primary_keyword || post.topic).toLowerCase().trim();
+  const secondary = post.brief?.secondary_keywords ?? [];
+  const secs = sections(post.draft_md ?? "");
+  let changed = 0;
+  const items = post.images.items.map((img) => {
+    const sec = img.role === "inline" ? (secs.find((s) => s.title === img.after) ?? secs.find((s) => s.index === img.afterIndex)) : undefined;
+    const kw = img.role === "featured" ? focus : img.keyword || spotKeyword("inline", focus, undefined, sec, secondary);
+    const alt = altWithKeyword(img.alt, kw);
+    if (alt !== img.alt) changed++;
+    return { ...img, alt, ...(kw ? { keyword: kw } : {}) };
+  });
+  return { images: { ...post.images, items }, changed };
 }
 
 /** Image hosts the download route may fetch from (no other URLs). */

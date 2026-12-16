@@ -13,6 +13,7 @@ import { env } from "@/lib/env";
 import { serpEnabled } from "@/lib/sources/serpapi";
 import { webCheckRoom } from "@/lib/proofing";
 import { draftHash } from "@/lib/quality";
+import { altHasKeyword } from "@/lib/alt";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { CopyButton } from "@/components/CopyButton";
@@ -43,6 +44,7 @@ import {
   grammarFixAction,
   grammarIgnoreAction,
   webCheckAction,
+  altKeywordsAction,
 } from "@/app/actions";
 import type { PostImage, PostRow, SafeUser } from "@/lib/db/types";
 
@@ -593,17 +595,27 @@ function ImagesSection({ post, editable, noAi }: { post: PostRow; editable: bool
           {items.length ? (
             <div className="img-grid">
               {items.map((img) => (
-                <ImageCard key={img.id} img={img} postId={post.id} editable={editable} />
+                <ImageCard key={img.id} img={img} postId={post.id} editable={editable} focus={post.primary_keyword ?? ""} />
               ))}
             </div>
           ) : null}
           {editable ? (
-            <ActionForm action={findImagesAction} className="row">
-              <input type="hidden" name="postId" value={post.id} />
-              <SubmitButton className={items.length ? "btn secondary sm" : "btn"} pending="Finding relevant images (about a minute)…" disabled={noAi} confirm={items.length ? "Replace all images with a new set?" : undefined}>
-                {items.length ? "Find images again" : "Find images"}
-              </SubmitButton>
-            </ActionForm>
+            <div className="row">
+              <ActionForm action={findImagesAction} className="row">
+                <input type="hidden" name="postId" value={post.id} />
+                <SubmitButton className={items.length ? "btn secondary sm" : "btn"} pending="Finding relevant images (about a minute)…" disabled={noAi} confirm={items.length ? "Replace all images with a new set?" : undefined}>
+                  {items.length ? "Find images again" : "Find images"}
+                </SubmitButton>
+              </ActionForm>
+              {items.length ? (
+                <ActionForm action={altKeywordsAction} className="row">
+                  <input type="hidden" name="postId" value={post.id} />
+                  <SubmitButton className="btn ghost sm" pending="Updating alt texts…">
+                    Add keywords to alt texts
+                  </SubmitButton>
+                </ActionForm>
+              ) : null}
+            </div>
           ) : null}
         </>
       )}
@@ -611,8 +623,11 @@ function ImagesSection({ post, editable, noAi }: { post: PostRow; editable: bool
   );
 }
 
-function ImageCard({ img, postId, editable }: { img: PostImage; postId: string; editable: boolean }) {
+function ImageCard({ img, postId, editable, focus }: { img: PostImage; postId: string; editable: boolean; focus: string }) {
   const ready = img.status === "ready" && !!img.thumb;
+  // The featured image's alt text carries the focus keyword; the others carry their section's keyword.
+  const altKeyword = img.role === "featured" ? focus : img.keyword;
+  const altOk = altHasKeyword(img.alt, altKeyword);
   return (
     <div className={`img-card${img.role === "featured" ? " featured" : ""}`}>
       <div className="img-frame">
@@ -656,6 +671,11 @@ function ImageCard({ img, postId, editable }: { img: PostImage; postId: string; 
             <label className="field">
               Alt text <span className="help">max 125 characters</span>
               <input name="alt" defaultValue={img.alt} maxLength={125} required />
+              {altKeyword ? (
+                <span className={`small ${altOk ? "faint" : ""}`} style={altOk ? undefined : { color: "var(--warn)" }}>
+                  {img.role === "featured" ? "Focus keyword" : "Section keyword"}: “{altKeyword}”{altOk ? " ✓" : " is missing from the alt text"}
+                </span>
+              ) : null}
             </label>
             <div className="grid two">
               <label className="field">
@@ -676,6 +696,7 @@ function ImageCard({ img, postId, editable }: { img: PostImage; postId: string; 
         ) : (
           <span className="small">
             <span className="muted">Alt:</span> {img.alt}
+            {altKeyword ? <span className="faint"> · keyword “{altKeyword}”{altOk ? " ✓" : " missing"}</span> : null}
           </span>
         )}
         <div className="row">
