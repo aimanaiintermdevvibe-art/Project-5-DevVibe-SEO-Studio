@@ -76,6 +76,9 @@ export type TrendRow = {
 
 export type BriefOutline = { h2: string; notes: string; h3: string[] };
 
+/** A planned table: the H2 it belongs under, what it shows, and its column headings. */
+export type BriefTable = { section: string; purpose: string; columns: string[] };
+
 export type Brief = {
   title_options: string[];
   primary_keyword: string;
@@ -94,6 +97,8 @@ export type Brief = {
   slug: string;
   meta_title: string;
   meta_description: string;
+  /** Tables the draft should contain (only where the content is really tabular). Older briefs have none. */
+  tables?: BriefTable[];
   /** Budget range of the reader this post is written for (one of the company's ranges, or "Any"). */
   budget_range?: string;
   model?: string;

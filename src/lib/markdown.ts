@@ -95,8 +95,11 @@ export function insertImages(md: string, items: PostImage[] | undefined, mode: "
   return out.join("\n");
 }
 
-/** Markdown to safe HTML. `highlight` shows markers in yellow for the editor preview. */
-export function mdToHtml(md: string, opts: { markers?: "highlight" | "strip" } = {}): string {
+/**
+ * Markdown to safe HTML. `highlight` shows markers in yellow for the editor preview. `scrollTables` wraps
+ * each table so it scrolls sideways on a phone (preview only: the export keeps plain tables for WordPress).
+ */
+export function mdToHtml(md: string, opts: { markers?: "highlight" | "strip"; scrollTables?: boolean } = {}): string {
   let src = md ?? "";
   if (opts.markers === "highlight") {
     src = src.replace(MARKER_RE, (_m, kind: string, text: string) => `<mark class="marker-${kind.toLowerCase()}">${kind}: ${escapeHtml(text.trim())}</mark>`);
@@ -105,7 +108,8 @@ export function mdToHtml(md: string, opts: { markers?: "highlight" | "strip" } =
   }
   const html = marked.parse(src, { async: false, gfm: true }) as string;
   const withIds = html.replace(/<h([234])>([\s\S]*?)<\/h\1>/g, (_m, level: string, inner: string) => `<h${level} id="${slugify(inner.replace(/<[^>]+>/g, ""))}">${inner}</h${level}>`);
-  return sanitizeHtml(withIds, SANITIZE);
+  const wrapped = opts.scrollTables ? withIds.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, "</table></div>") : withIds;
+  return sanitizeHtml(wrapped, SANITIZE);
 }
 
 /**

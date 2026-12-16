@@ -26,6 +26,24 @@ export function draftHash(md: string): string {
   return `${(h >>> 0).toString(16)}-${md.length}`;
 }
 
+/** Markdown tables in the draft, and how many have rows whose cell count differs from the header (they display badly). */
+export function tableStats(md: string): { count: number; broken: number } {
+  const cells = (l: string) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").length;
+  const sep = /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/;
+  const lines = (md ?? "").split(/\r?\n/);
+  let count = 0;
+  let broken = 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (!sep.test(lines[i].trim()) || !lines[i - 1].includes("|")) continue;
+    count++;
+    const width = cells(lines[i - 1]);
+    let bad = cells(lines[i]) !== width;
+    for (let j = i + 1; j < lines.length && lines[j].trim().startsWith("|"); j++) if (cells(lines[j]) !== width) bad = true;
+    if (bad) broken++;
+  }
+  return { count, broken };
+}
+
 function check(id: string, label: string, status: QualityCheck["status"], detail: string, blocking = status === "fail"): QualityCheck {
   return { id, label, status, detail, blocking: status === "fail" && blocking };
 }
@@ -176,6 +194,18 @@ export function runQuality(post: Pick<PostRow, "title" | "meta_title" | "meta_de
     avg > 26 || longParas > 2
       ? check("readability", "Easy to read", "warn", `Average sentence ${avg} words; ${longParas} very long paragraph(s). Shorter is easier to scan.`)
       : check("readability", "Easy to read", "pass", `Average sentence ${avg} words.`),
+  );
+
+  // Tables: comparisons, costs, timelines and features read faster as a table (a warning, never blocking).
+  const tables = tableStats(md);
+  checks.push(
+    tables.broken
+      ? check("tables", "Tables", "warn", `${tables.broken} table(s) have rows with a different number of cells than the header. Fix them so they display correctly.`)
+      : tables.count
+        ? check("tables", "Tables", "pass", `${tables.count} table(s).`)
+        : words >= 1200
+          ? check("tables", "Tables", "warn", "No table yet. Add one where the post compares options, costs, timelines or features: it helps readers scan and can show up in search snippets.")
+          : check("tables", "Tables", "pass", "Short post; no table needed."),
   );
 
   // Images: a featured image and about one in-body image per 400 words, all with alt text (a warning, never blocking).

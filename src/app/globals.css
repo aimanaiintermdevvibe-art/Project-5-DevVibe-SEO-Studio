@@ -260,8 +260,14 @@ mark.err { background: var(--bad-soft); color: var(--bad); border-bottom: 2px so
 .md h3 { font-size: 16.5px; margin: 20px 0 6px; }
 .md p, .md ul, .md ol, .md blockquote, .md table { margin: 0 0 12px; }
 .md blockquote { border-left: 3px solid var(--accent); padding: 4px 14px; background: var(--accent-soft); border-radius: 0 8px 8px 0; }
-.md table { border-collapse: collapse; width: 100%; font-size: 14px; }
-.md th, .md td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+.md .table-wrap { overflow-x: auto; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 10px; }
+.md .table-wrap table { margin: 0; min-width: 520px; }
+.md table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.5; }
+.md th, .md td { border-bottom: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; }
+.md th { background: var(--accent-soft); color: var(--ink); font-weight: 700; }
+.md tbody tr:nth-child(even) td { background: var(--surface); }
+.md tbody tr:last-child td { border-bottom: 0; }
+.md td:first-child { font-weight: 600; }
 .md mark { border-radius: 4px; padding: 1px 4px; font-size: 13px; font-weight: 600; }
 .md mark.marker-proof { background: #fff1b8; color: #6b4e00; }
 .md figure.post-img { margin: 18px 0; }

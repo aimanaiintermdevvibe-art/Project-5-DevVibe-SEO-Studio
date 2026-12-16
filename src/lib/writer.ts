@@ -32,6 +32,7 @@ const BRIEF_SCHEMA: JsonSchema = {
     cta: { type: "object", properties: { offer: str, placement: str }, required: ["offer", "placement"] },
     proof_needed: strArr,
     facts_to_verify: strArr,
+    tables: { type: "array", items: { type: "object", properties: { section: str, purpose: str, columns: strArr }, required: ["section", "purpose", "columns"] } },
     slug: str,
     meta_title: str,
     meta_description: str,
@@ -39,7 +40,7 @@ const BRIEF_SCHEMA: JsonSchema = {
   },
   required: [
     "title_options", "primary_keyword", "secondary_keywords", "search_intent", "reader", "angle", "evergreen_angle", "quick_answer",
-    "outline", "faqs", "internal_links", "cta", "proof_needed", "facts_to_verify", "slug", "meta_title", "meta_description", "budget_range",
+    "outline", "faqs", "internal_links", "cta", "proof_needed", "facts_to_verify", "tables", "slug", "meta_title", "meta_description", "budget_range",
   ],
 };
 
@@ -173,11 +174,16 @@ Rules:
 - cta.offer: the next step in plain words (no discounts or invented offers).
 - budget_range: one of ${[...c.ranges, "Any"].map((r) => `"${r}"`).join(", ")}: the client budget this reader most likely has.
 - facts_to_verify: any claim that needs a source.
+- tables: 1-3 tables, only where the content is really tabular and a table reads faster than text: options compared side by side, cost or budget ranges, timelines or phases, features by option, or a checklist with criteria. section = the outline H2 it belongs under (never the quick answer or the FAQs); purpose = what it shows in one line; columns = 2-4 short column headings (the first names the rows). Plan different sections for different tables. Return an empty list if nothing in the post is tabular.
 - meta_title under 60 characters; meta_description 120-155 characters with a reason to click; slug short, lowercase, hyphens, contains the keyword.
 - Use ${c.spelling}.`,
   });
   const budget_range = c.ranges.includes(data.budget_range ?? "") ? data.budget_range : "Any";
-  return { ...data, budget_range, model, generated_at: new Date().toISOString() };
+  const tables = (data.tables ?? [])
+    .map((t) => ({ section: String(t.section ?? "").trim(), purpose: String(t.purpose ?? "").trim(), columns: (t.columns ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 4) }))
+    .filter((t) => t.section && t.columns.length >= 2)
+    .slice(0, 3);
+  return { ...data, tables, budget_range, model, generated_at: new Date().toISOString() };
 }
 
 /* ------------------------------ draft ------------------------------ */
@@ -197,6 +203,11 @@ function rules(c: Ctx, post: PostRow): string {
   } Never invent client names or results.
 - For any statistic or claim that needs a source, write it with [[VERIFY: claim and suggested source]] right after it. Only cite external sources you are sure exist, as markdown links.
 - End with "## FAQs" containing 4-5 questions as ### headings with 2-4 sentence answers.
+- ${
+    post.brief?.tables?.length
+      ? `Tables: add each planned table (TABLES TO INCLUDE) as a markdown table in its section.`
+      : `Tables: where a section compares options, costs, timelines, features or criteria, show it as a markdown table (1-3 in the post, in different sections).`
+  } Each table: one sentence before it saying what it shows, a header row, 3-6 rows, 2-4 columns, short cells (max 8 words), the first column names the rows. Never invent numbers in a table (prices, percentages, durations, counts): use figures only from the brief, the case studies or a cited source (add [[VERIFY]] after the table if needed); otherwise compare in words (e.g. "Higher", "Faster", "Weeks, not months", "Built in"). No tables in the quick answer or the FAQs.
 - No ASCII-art diagrams or text drawings in code blocks: describe processes in words, numbered steps or a table. The app adds real images and diagrams afterwards.
 - Length: 1,600-2,300 words.
 - Never use these phrases: ${CLICHES.slice(0, 20).join("; ")}.
@@ -238,6 +249,7 @@ PROOF AVAILABLE:
 ${c.proof}
 PROOF NEEDED: ${b.proof_needed.join(" | ")}
 FACTS TO VERIFY: ${b.facts_to_verify.join(" | ")}
+${b.tables?.length ? `TABLES TO INCLUDE (section | what it shows | columns):\n${b.tables.map((t) => `- ${t.section} | ${t.purpose} | ${t.columns.join(", ")}`).join("\n")}` : ""}
 TOPIC CONTEXT: ${post.topic}
 ${sourceDesc(post)}
 ${post.extra_instructions ? `EXTRA INSTRUCTIONS FROM THE TEAM: ${post.extra_instructions}` : ""}

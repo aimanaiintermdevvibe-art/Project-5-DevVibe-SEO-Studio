@@ -385,6 +385,20 @@ function BriefSection({ post, editable, noAi, ranges }: { post: PostRow; editabl
               <div>
                 <b>Facts to verify:</b> {b.facts_to_verify.join(" · ") || "—"}
               </div>
+              <div>
+                <b>Planned tables:</b>{" "}
+                {b.tables?.length ? (
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                    {b.tables.map((t, i) => (
+                      <li key={i}>
+                        {t.purpose} <span className="muted">— in “{t.section}” · columns: {t.columns.join(" | ")}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="muted">{b.tables ? "none (nothing in this post is tabular)" : "— (brief made before tables were planned)"}</span>
+                )}
+              </div>
             </div>
           </details>
           {editable ? (
@@ -556,7 +570,7 @@ function previewWithImages(post: PostRow): string {
   const items = post.images?.items;
   const featured = items?.find((i) => i.role === "featured" && i.status === "ready" && i.src);
   const md = insertImages(post.draft_md ?? "", items, "preview");
-  return mdToHtml(featured ? `${figureHtml(featured, { lazy: false })}\n\n${md}` : md, { markers: "highlight" });
+  return mdToHtml(featured ? `${figureHtml(featured, { lazy: false })}\n\n${md}` : md, { markers: "highlight", scrollTables: true });
 }
 
 /* ------------------------------ 4. Images ------------------------------ */
