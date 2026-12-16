@@ -4,7 +4,7 @@ import { generateJson, getUsage } from "@/lib/gemini";
 import { cached, storePublicFile } from "@/lib/db";
 import { plainText, slugify, wordCount } from "@/lib/markdown";
 import { checkQuality, historyItem, savePost, type Actor } from "@/lib/posts";
-import { diagramUrl, renderDiagram, validSpec, type DiagramSpec } from "@/lib/diagram";
+import { DIAGRAM_TYPES, ICON_NAMES, diagramUrl, renderDiagram, validSpec, type DiagramSpec } from "@/lib/diagram";
 import type { ImageCandidate, PostImage, PostImages, PostRow } from "@/lib/db/types";
 
 /**
@@ -25,7 +25,7 @@ const MIN_SCORE = 8;
 const MAX_DIAGRAMS = 1;
 const SKIP_SECTION = /\b(faq|frequently asked|conclusion|final thoughts|wrapping up|summary|next steps?|get started|contact|talk to|let'?s talk|key takeaways|quick answer|tl;?dr|introduction|intro)\b/i;
 /** Sections that explain something a diagram shows better than a photo. */
-const PROCESS = /\b(steps?|process|how to|framework|architecture|pipeline|workflow|migrat\w*|roadmap|phases?|stages?|lifecycle|vs\.?|versus|compar\w*|approach(es)?|strateg(y|ies)|layers?|flow|integration|stack)\b/i;
+const PROCESS = /\b(steps?|process|how to|framework|architecture|pipeline|workflow|migrat\w*|roadmap|phases?|stages?|lifecycle|vs\.?|versus|compar\w*|approach(es)?|strateg(y|ies)|layers?|flow|integration|stack|benefits?|features?|use cases?|components?|types of|levels?|maturity|timeline|cycle|loop|pros|cons|advantages|challenges|factors|pillars|principles)\b/i;
 
 /** Google's free models are often briefly overloaded (503/504): wait a few seconds and try again. */
 async function retrying<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
@@ -97,7 +97,7 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
         .filter((s) => SKIP_SECTION.test(s.title))
         .map((s) => s.index)
         .join(", ") || "none"}.`,
-      `kind: diagram when the section explains a process, workflow, architecture, layers, steps, a migration path or a comparison; otherwise photo. Use 1-${MAX_DIAGRAMS} diagrams when such sections exist (most technical articles have them).`,
+      `kind: diagram when the section explains a process, workflow, architecture, layers, steps, a timeline, a cycle, a migration path, a comparison or pros and cons, or lists benefits, features, use cases or components; otherwise photo. Use 1-${MAX_DIAGRAMS} diagrams when such sections exist (most technical articles have them).`,
       "brief: one concrete sentence saying exactly what must be visible (objects, setting, action; for a diagram: what it shows).",
       "query: 2-4 plain words a stock photo site understands, describing a visible scene (e.g. 'robot arm factory', 'developers code review', 'warehouse barcode scanner'). No brand names, no abstract words. Also give one for diagrams (used if the diagram cannot be drawn).",
       "alt: describes the image for a blind reader in max 120 characters; include the main keyword only if it fits naturally.",
@@ -110,33 +110,51 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
 
 /* ------------------------------ diagrams (drawn by the app) ------------------------------ */
 
-/** One Gemini call: the section's process or structure as steps, layers or a comparison. */
+/** One Gemini call: the section as a Napkin-style infographic (the AI picks the layout and the icons). */
 async function writeDiagram(post: PostRow, sec: Section): Promise<{ spec: DiagramSpec; brief: string; alt: string; caption: string } | null> {
-  const item = { type: "object", properties: { label: { type: "string" }, detail: { type: "string" } }, required: ["label"] };
-  const { data } = await generateJson<{ type: string; title: string; items?: unknown[]; columns?: string[]; rows?: unknown[]; brief: string; alt: string; caption: string }>({
+  const s = { type: "string" };
+  const item = { type: "object", properties: { label: s, detail: s, icon: { type: "string", enum: ICON_NAMES } }, required: ["label"] };
+  const side = { type: "object", properties: { label: s, points: { type: "array", items: s } }, required: ["label", "points"] };
+  const { data } = await generateJson<Record<string, unknown> & { brief: string; alt: string; caption: string }>({
     purpose: "image",
     temperature: 0.2,
     schema: {
       type: "object",
       properties: {
-        type: { type: "string", enum: ["steps", "layers", "compare"] },
-        title: { type: "string" },
+        type: { type: "string", enum: [...DIAGRAM_TYPES] },
+        title: s,
+        center: s,
         items: { type: "array", items: item },
-        columns: { type: "array", items: { type: "string" } },
-        rows: { type: "array", items: { type: "object", properties: { label: { type: "string" }, values: { type: "array", items: { type: "string" } } }, required: ["label", "values"] } },
-        brief: { type: "string" },
-        alt: { type: "string" },
-        caption: { type: "string" },
+        columns: { type: "array", items: s },
+        rows: { type: "array", items: { type: "object", properties: { label: s, values: { type: "array", items: s } }, required: ["label", "values"] } },
+        tone: { type: "string", enum: ["pros-cons", "before-after", "neutral"] },
+        left: side,
+        right: side,
+        brief: s,
+        alt: s,
+        caption: s,
       },
       required: ["type", "title", "brief", "alt", "caption"],
     },
-    system: "You are a technical illustrator. You turn what a section explains into one small, clear diagram, using only facts from the text.",
+    system:
+      "You are an information designer making clean infographics (like Napkin AI) for a B2B software company's blog. You turn what a section explains into one clear visual, using only facts from the text.",
     prompt: [
       `Article: "${post.title ?? post.topic}"`,
       `Section: ${sec.title}`,
       `Text: ${sec.full}`,
-      "Choose type: 'steps' for a process, workflow, migration path or phases (items: 3-6 steps in order); 'layers' for an architecture or stack (items: 3-5 layers, top to bottom); 'compare' for options compared on criteria (columns: 2-3 option names; rows: 3-5 criteria, each with one short value per column).",
-      "Labels max 4 words; details and values max 8 words. title: max 8 words.",
+      "Pick the layout that shows the idea most clearly:",
+      "- steps: a process or how-to in order (items: 3-6 steps)",
+      "- timeline: phases with a time (weeks, months, years) or a history (items: 3-6; label = the time or phase name)",
+      "- cycle: a loop that repeats, e.g. build, measure, learn (items: 3-6; center: the loop's name)",
+      "- layers: an architecture or tech stack, top layer first (items: 3-5)",
+      "- hub: one central idea with its parts, components or use cases (center: the idea; items: 3-6)",
+      "- cards: benefits, features, use cases, risks or factors with no order (items: 3-6)",
+      "- funnel: stages that narrow down, widest first, e.g. visitors to leads to clients (items: 3-5)",
+      "- pyramid: levels of a hierarchy or maturity model, the peak first and the foundation last (items: 3-5)",
+      "- compare: 2-3 options compared on criteria (columns: option names; rows: 3-6 criteria with one short value per column; write Yes or No where it fits)",
+      "- split: pros vs cons, before vs after, or two sides (left and right: a label and 2-5 short points; tone: pros-cons, before-after or neutral)",
+      "Give each item the icon from the list that best matches its meaning; leave icon empty if none fits.",
+      "Keep the text short, it must fit small cards: labels max 4 words; details, values and points are short phrases of max 8 words (not full sentences); center max 4 words; title max 8 words.",
       "brief: one sentence saying what the diagram shows. alt: max 120 characters. caption: max 90 characters.",
     ].join("\n"),
   });
