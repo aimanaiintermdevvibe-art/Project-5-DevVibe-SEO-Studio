@@ -168,9 +168,10 @@ const isIcon = (v: unknown): v is IconName => typeof v === "string" && v in ICON
 
 export type DiagramItem = { label: string; detail?: string; icon?: IconName };
 export type ListType = "steps" | "timeline" | "cycle" | "layers" | "hub" | "cards" | "funnel" | "pyramid";
-export type ListSpec = { type: ListType; title?: string; center?: string; items: DiagramItem[] };
-export type CompareSpec = { type: "compare"; title?: string; columns: string[]; rows: { label: string; values: string[] }[] };
-export type SplitSpec = { type: "split"; title?: string; tone?: "pros-cons" | "before-after" | "neutral"; left: { label: string; points: string[] }; right: { label: string; points: string[] } };
+/** palette: 0-5, which colour of the set leads (set per blog so diagrams look different; 0 = DevVibe indigo). */
+export type ListSpec = { type: ListType; title?: string; center?: string; items: DiagramItem[]; palette?: number };
+export type CompareSpec = { type: "compare"; title?: string; columns: string[]; rows: { label: string; values: string[] }[]; palette?: number };
+export type SplitSpec = { type: "split"; title?: string; tone?: "pros-cons" | "before-after" | "neutral"; left: { label: string; points: string[] }; right: { label: string; points: string[] }; palette?: number };
 export type DiagramSpec = ListSpec | CompareSpec | SplitSpec;
 
 export const LIST_MAX: Record<ListType, number> = { steps: 6, timeline: 6, cycle: 6, layers: 5, hub: 6, cards: 6, funnel: 5, pyramid: 5 };
@@ -179,18 +180,13 @@ export const DIAGRAM_TYPES = [...(Object.keys(LIST_MAX) as ListType[]), "compare
 /* ------------------------------ drawing helpers ------------------------------ */
 
 const W = 1200;
-const ACCENT = "#4b50cc";
 const INK = "#16161d";
 const MUTED = "#5a5c70";
-const SOFT = "#ececfb";
 const LINE = "#d9d9e6";
-const ARROW = "#a9acd9";
 const FONT = "'Segoe UI', Inter, Arial, Helvetica, sans-serif";
-/** Indigo tints from light to deeper for stacked layers (ordered, one hue); all keep dark text readable. */
-const LAYER_FILLS = ["#f1f1fd", "#e4e5fb", "#d6d8f8", "#c8cbf5", "#babdf2"];
 
 type Hue = { c: string; soft: string };
-/** Strong colour (icons, badges; 4.5:1 or better on white) and its soft tint (card backgrounds). */
+/** Strong colour (icons, badges, white text on it: 4.5:1 or better) and its soft tint (card backgrounds). */
 const HUES: Hue[] = [
   { c: "#4b50cc", soft: "#ececfb" }, // indigo (DevVibe)
   { c: "#0b7f81", soft: "#e0f2f2" }, // teal
@@ -199,7 +195,30 @@ const HUES: Hue[] = [
   { c: "#23689f", soft: "#e2eef8" }, // blue
   { c: "#6d3fc0", soft: "#efe8fb" }, // violet
 ];
-const hue = (i: number) => HUES[i % HUES.length];
+export const PALETTES = HUES.length;
+
+/** `hex` mixed with white: share 0 = white, 1 = the colour. */
+function tint(hex: string, share: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (v: number) => Math.round(255 - (255 - v) * share).toString(16).padStart(2, "0");
+  return `#${ch(n >> 16)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
+}
+
+/** One blog's colours: the leading colour, the order of the others, and tints for lines and layers. */
+type Theme = { primary: Hue; hue: (i: number) => Hue; arrow: string; track: string; layers: string[] };
+
+function themeFor(palette = 0): Theme {
+  const p = ((Math.round(palette) % PALETTES) + PALETTES) % PALETTES;
+  const primary = HUES[p];
+  return {
+    primary,
+    hue: (i) => HUES[(i + p) % PALETTES],
+    arrow: tint(primary.c, 0.45),
+    track: tint(primary.c, 0.12),
+    // Light to deeper tints for stacked layers (ordered, one hue); dark text stays readable on all of them.
+    layers: [0.07, 0.13, 0.19, 0.25, 0.31].map((s) => tint(primary.c, s)),
+  };
+}
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const clip = (s: string | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -277,12 +296,12 @@ function badge(i: number, it: DiagramItem, cx: number, cy: number, r: number, h:
 
 const card = (x: number, y: number, w: number, h: number, fill: string, rx = 18) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}" filter="url(#sh)"/>`;
 
-const chevron = (cx: number, cy: number) => `<path d="M${cx - 7} ${cy - 15} L${cx + 8} ${cy} L${cx - 7} ${cy + 15}" fill="none" stroke="${ARROW}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
+const chevron = (cx: number, cy: number, color: string) => `<path d="M${cx - 7} ${cy - 15} L${cx + 8} ${cy} L${cx - 7} ${cy + 15}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
 
 const topOf = (title?: string) => (title ? 116 : 52);
 
-function frame(inner: string, height: number, title?: string): string {
-  const head = title ? textLines(wrap(clip(title, 90), 62, 1), 48, 64, 30, { weight: 700, anchor: "start" }) + `<rect x="48" y="82" width="64" height="6" rx="3" fill="${ACCENT}"/>` : "";
+function frame(inner: string, height: number, title: string | undefined, t: Theme): string {
+  const head = title ? textLines(wrap(clip(title, 90), 62, 1), 48, 64, 30, { weight: 700, anchor: "start" }) + `<rect x="48" y="82" width="64" height="6" rx="3" fill="${t.primary.c}"/>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}" role="img">
 <defs><filter id="sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="3" stdDeviation="7" flood-color="#1b1b3a" flood-opacity="0.09"/></filter></defs>
 <rect width="${W}" height="${height}" fill="#ffffff"/>
@@ -297,7 +316,7 @@ type Drawn = { svg: string; height: number };
 /* ------------------------------ layouts ------------------------------ */
 
 /** 3-4 steps side by side, with chevrons between them. */
-function stepsRow(spec: ListSpec): Drawn {
+function stepsRow(spec: ListSpec, t: Theme): Drawn {
   const items = spec.items;
   const n = items.length;
   const top = topOf(spec.title);
@@ -310,7 +329,7 @@ function stepsRow(spec: ListSpec): Drawn {
   const bh = det ? 158 + lab * 32 + 4 + (det - 1) * 27 + 30 : 158 + (lab - 1) * 32 + 34;
   let inner = "";
   items.forEach((it, i) => {
-    const h = hue(i);
+    const h = t.hue(i);
     const x = 48 + i * (bw + gap);
     const cx = x + bw / 2;
     inner += card(x, top, bw, bh, h.soft);
@@ -318,14 +337,14 @@ function stepsRow(spec: ListSpec): Drawn {
     inner += textLines([`STEP ${i + 1}`], cx, top + 124, 15, { weight: 700, fill: h.c, spacing: 1.5 });
     inner += textLines(labels[i], cx, top + 158, 25, { weight: 700, gap: 32 });
     inner += textLines(details[i], cx, top + 158 + labels[i].length * 32 + 4, 20, { fill: MUTED, gap: 27 });
-    if (i < n - 1) inner += chevron(x + bw + gap / 2, top + bh / 2);
+    if (i < n - 1) inner += chevron(x + bw + gap / 2, top + bh / 2, t.arrow);
   });
   const height = top + bh + 70;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
 /** 5-6 steps as a numbered list joined by a line. */
-function stepsList(spec: ListSpec): Drawn {
+function stepsList(spec: ListSpec, t: Theme): Drawn {
   const top = topOf(spec.title);
   const cardX = 140;
   const cardW = W - 48 - cardX;
@@ -333,7 +352,7 @@ function stepsList(spec: ListSpec): Drawn {
   let cards = "";
   const centers: number[] = [];
   spec.items.forEach((it, i) => {
-    const h = hue(i);
+    const h = t.hue(i);
     const tx = cardX + (it.icon ? 88 : 30);
     const label = fit(it.label, cardW - (tx - cardX) - 30, 24, 1);
     const detail = fit(it.detail, cardW - (tx - cardX) - 30, 20, 2);
@@ -348,33 +367,33 @@ function stepsList(spec: ListSpec): Drawn {
   });
   const line = `<line x1="88" x2="88" y1="${centers[0]}" y2="${centers[centers.length - 1]}" stroke="${LINE}" stroke-width="4"/>`;
   const height = y - 18 + 64;
-  return { svg: frame(line + cards, height, spec.title), height };
+  return { svg: frame(line + cards, height, spec.title, t), height };
 }
 
-function layers(spec: ListSpec): Drawn {
+function layers(spec: ListSpec, t: Theme): Drawn {
   const top = topOf(spec.title);
   const lh = 96;
   const gap = 14;
   let inner = "";
   spec.items.forEach((it, i) => {
     const y = top + i * (lh + gap);
-    inner += card(48, y, W - 96, lh, LAYER_FILLS[Math.min(i, LAYER_FILLS.length - 1)], 16);
-    inner += `<rect x="48" y="${y + 14}" width="6" height="${lh - 28}" rx="3" fill="${ACCENT}"/>`;
+    inner += card(48, y, W - 96, lh, t.layers[Math.min(i, t.layers.length - 1)], 16);
+    inner += `<rect x="48" y="${y + 14}" width="6" height="${lh - 28}" rx="3" fill="${t.primary.c}"/>`;
     inner += `<circle cx="108" cy="${y + lh / 2}" r="28" fill="#ffffff"/>`;
-    inner += it.icon ? icon(it.icon, 108, y + lh / 2, 30, ACCENT) : textLines([String(i + 1)], 108, y + lh / 2 + 9, 24, { weight: 700, fill: ACCENT });
+    inner += it.icon ? icon(it.icon, 108, y + lh / 2, 30, t.primary.c) : textLines([String(i + 1)], 108, y + lh / 2 + 9, 24, { weight: 700, fill: t.primary.c });
     inner += textLines(fit(it.label, 380, 25, 1), 156, y + lh / 2 + 9, 25, { weight: 700, anchor: "start" });
     const d = fit(it.detail, 520, 20, 2);
     inner += textLines(d, W - 80, y + (d.length > 1 ? lh / 2 - 5 : lh / 2 + 8), 20, { anchor: "end", fill: MUTED, gap: 27 });
   });
   const height = top + spec.items.length * (lh + gap) - gap + 64;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
 const YES = /^(yes|y|✓|✔|true|included|supported|available)$/i;
 // "None" is left as text: "no monthly fees" is a good thing, not a cross.
 const NO = /^(no|n|✗|✕|×|false|not supported|unsupported|not available)$/i;
 
-function compare(spec: CompareSpec): Drawn {
+function compare(spec: CompareSpec, t: Theme): Drawn {
   const cols = spec.columns.slice(0, 3);
   const rows = spec.rows.slice(0, 6);
   const top = topOf(spec.title);
@@ -386,13 +405,13 @@ function compare(spec: CompareSpec): Drawn {
   let inner = card(48, top, W - 96, th, "#ffffff", 16);
   // Everything inside the table is clipped to its rounded corners.
   inner += `<clipPath id="tbl"><rect x="48" y="${top}" width="${W - 96}" height="${th}" rx="16"/></clipPath><g clip-path="url(#tbl)">`;
-  inner += `<rect x="48" y="${top}" width="${W - 96}" height="${headH}" fill="${ACCENT}"/>`;
+  inner += `<rect x="48" y="${top}" width="${W - 96}" height="${headH}" fill="${t.primary.c}"/>`;
   cols.forEach((c, j) => {
     inner += textLines(fit(c, cw - 24, 24, 1), 48 + labelW + cw * j + cw / 2, top + headH / 2 + 9, 24, { weight: 700, fill: "#ffffff" });
   });
   rows.forEach((r, i) => {
     const y = top + headH + i * rh;
-    if (i % 2 === 0) inner += `<rect x="48" y="${y}" width="${W - 96}" height="${rh}" fill="${SOFT}"/>`;
+    if (i % 2 === 0) inner += `<rect x="48" y="${y}" width="${W - 96}" height="${rh}" fill="${t.primary.soft}"/>`;
     const label = fit(r.label, labelW - 40, 23, 2);
     inner += textLines(label, 72, y + (label.length > 1 ? rh / 2 - 5 : rh / 2 + 8), 23, { weight: 700, anchor: "start", gap: 27 });
     cols.forEach((_, j) => {
@@ -408,10 +427,10 @@ function compare(spec: CompareSpec): Drawn {
   });
   inner += `</g><rect x="48" y="${top}" width="${W - 96}" height="${th}" rx="16" fill="none" stroke="${LINE}" stroke-width="1.5"/>`;
   const height = top + headH + rows.length * rh + 64;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
-function cycle(spec: ListSpec): Drawn {
+function cycle(spec: ListSpec, t: Theme): Drawn {
   const items = spec.items;
   const n = items.length;
   const top = topOf(spec.title);
@@ -423,7 +442,7 @@ function cycle(spec: ListSpec): Drawn {
   const bh = blocks.map((b) => blockHeight(b.label, b.detail));
   const cx = W / 2;
   const cy = top + bh[0] + 16 + nodeR + R + 8;
-  let inner = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#eef0fb" stroke-width="14"/>`;
+  let inner = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${t.track}" stroke-width="14"/>`;
   // Arrows along the ring, clockwise from one node to the next.
   const d = (nodeR + 14) / R;
   for (let i = 0; i < n; i++) {
@@ -431,23 +450,24 @@ function cycle(spec: ListSpec): Drawn {
     const a2 = ang[(i + 1) % n] + (i === n - 1 ? 2 * Math.PI : 0) - d;
     const p1 = [cx + R * Math.cos(a1), cy + R * Math.sin(a1)];
     const p2 = [cx + R * Math.cos(a2), cy + R * Math.sin(a2)];
-    inner += `<path d="M${p1[0].toFixed(1)} ${p1[1].toFixed(1)} A${R} ${R} 0 0 1 ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}" fill="none" stroke="${ARROW}" stroke-width="5" stroke-linecap="round"/>`;
-    const t = [-Math.sin(a2), Math.cos(a2)];
+    inner += `<path d="M${p1[0].toFixed(1)} ${p1[1].toFixed(1)} A${R} ${R} 0 0 1 ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}" fill="none" stroke="${t.arrow}" stroke-width="5" stroke-linecap="round"/>`;
+    // Arrowhead: along the ring's direction (tangent tg) at the end point, as wide as the normal nr allows.
+    const tg = [-Math.sin(a2), Math.cos(a2)];
     const nr = [Math.cos(a2), Math.sin(a2)];
-    const tip = [p2[0] + t[0] * 7, p2[1] + t[1] * 7];
-    const b1 = [p2[0] - t[0] * 9 + nr[0] * 10, p2[1] - t[1] * 9 + nr[1] * 10];
-    const b2 = [p2[0] - t[0] * 9 - nr[0] * 10, p2[1] - t[1] * 9 - nr[1] * 10];
-    inner += `<path d="M${tip.map((v) => v.toFixed(1)).join(" ")} L${b1.map((v) => v.toFixed(1)).join(" ")} L${b2.map((v) => v.toFixed(1)).join(" ")} Z" fill="${ARROW}"/>`;
+    const tip = [p2[0] + tg[0] * 7, p2[1] + tg[1] * 7];
+    const b1 = [p2[0] - tg[0] * 9 + nr[0] * 10, p2[1] - tg[1] * 9 + nr[1] * 10];
+    const b2 = [p2[0] - tg[0] * 9 - nr[0] * 10, p2[1] - tg[1] * 9 - nr[1] * 10];
+    inner += `<path d="M${tip.map((v) => v.toFixed(1)).join(" ")} L${b1.map((v) => v.toFixed(1)).join(" ")} L${b2.map((v) => v.toFixed(1)).join(" ")} Z" fill="${t.arrow}"/>`;
   }
   if (spec.center) {
     const cr = R - nodeR - 36;
-    inner += `<circle cx="${cx}" cy="${cy}" r="${cr}" fill="${SOFT}"/>`;
+    inner += `<circle cx="${cx}" cy="${cy}" r="${cr}" fill="${t.primary.soft}"/>`;
     const c = fit(spec.center, cr * 2 - 40, 24, 3);
-    inner += textLines(c, cx, cy - ((c.length - 1) * 30) / 2 + 8, 24, { weight: 700, fill: ACCENT, gap: 30 });
+    inner += textLines(c, cx, cy - ((c.length - 1) * 30) / 2 + 8, 24, { weight: 700, fill: t.primary.c, gap: 30 });
   }
   let bottom = cy + R + nodeR;
   items.forEach((it, i) => {
-    const h = hue(i);
+    const h = t.hue(i);
     const nx = cx + R * Math.cos(ang[i]);
     const ny = cy + R * Math.sin(ang[i]);
     inner += `<g filter="url(#sh)">${badge(i, it, nx, ny, nodeR, h, true)}</g>`;
@@ -466,10 +486,10 @@ function cycle(spec: ListSpec): Drawn {
     bottom = Math.max(bottom, y + bh[i]);
   });
   const height = Math.ceil(bottom + 60);
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
-function timeline(spec: ListSpec): Drawn {
+function timeline(spec: ListSpec, t: Theme): Drawn {
   const items = spec.items;
   const n = items.length;
   const top = topOf(spec.title);
@@ -484,9 +504,9 @@ function timeline(spec: ListSpec): Drawn {
   const above = Math.max(...blocks.filter((_, i) => i % 2 === 0).map((b) => b.h));
   const below = Math.max(0, ...blocks.filter((_, i) => i % 2 === 1).map((b) => b.h));
   const lineY = top + above + 48;
-  let inner = `<rect x="48" y="${lineY - 4}" width="${W - 96}" height="8" rx="4" fill="#e6e7f6"/>`;
+  let inner = `<rect x="48" y="${lineY - 4}" width="${W - 96}" height="8" rx="4" fill="${t.track}"/>`;
   items.forEach((it, i) => {
-    const h = hue(i);
+    const h = t.hue(i);
     const b = blocks[i];
     const dx = 48 + spacing * (i + 0.5);
     const x = Math.min(Math.max(dx - cw / 2, 48), W - 48 - cw);
@@ -500,11 +520,11 @@ function timeline(spec: ListSpec): Drawn {
     inner += `<circle cx="${dx}" cy="${lineY}" r="15" fill="${h.c}" stroke="#ffffff" stroke-width="5"/>`;
   });
   const height = lineY + 40 + below + 60;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
 /** Funnel (wide at the top) or pyramid (peak at the top): the shape on the left, the text on the right. */
-function stacked(spec: ListSpec, kind: "funnel" | "pyramid"): Drawn {
+function stacked(spec: ListSpec, kind: "funnel" | "pyramid", t: Theme): Drawn {
   const items = spec.items;
   const n = items.length;
   const top = topOf(spec.title);
@@ -519,7 +539,7 @@ function stacked(spec: ListSpec, kind: "funnel" | "pyramid"): Drawn {
   const tw = W - 48 - tx;
   let inner = "";
   items.forEach((it, i) => {
-    const h = hue(i);
+    const h = t.hue(i);
     const y0 = top + i * (lh + gap);
     const w0 = widthAt(i * (lh + gap));
     const w1 = widthAt(i * (lh + gap) + lh);
@@ -541,10 +561,10 @@ function stacked(spec: ListSpec, kind: "funnel" | "pyramid"): Drawn {
     inner += block(label, detail, tx, my - bh / 2, { anchor: "start", ls: 23, ds: 19, labelFill: h.c }).svg;
   });
   const height = top + total + 64;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
-function hub(spec: ListSpec): Drawn {
+function hub(spec: ListSpec, t: Theme): Drawn {
   const items = spec.items;
   const n = items.length;
   const top = topOf(spec.title);
@@ -563,7 +583,7 @@ function hub(spec: ListSpec): Drawn {
   let spokes = "";
   let cards = "";
   items.forEach((it, i) => {
-    const h = hue(i);
+    const h = t.hue(i);
     const b = blocks[i];
     const nx = cx + Rx * Math.cos(ang[i]);
     const ny = cy + Ry * Math.sin(ang[i]);
@@ -576,12 +596,12 @@ function hub(spec: ListSpec): Drawn {
   });
   const cr = 104;
   const c = fit(spec.center || spec.title || "", cr * 2 - 44, 24, 3);
-  const center = `<circle cx="${cx}" cy="${cy}" r="${cr}" fill="${ACCENT}" filter="url(#sh)"/>` + textLines(c, cx, cy - ((c.length - 1) * 30) / 2 + 8, 24, { weight: 700, fill: "#ffffff", gap: 30 });
+  const center = `<circle cx="${cx}" cy="${cy}" r="${cr}" fill="${t.primary.c}" filter="url(#sh)"/>` + textLines(c, cx, cy - ((c.length - 1) * 30) / 2 + 8, 24, { weight: 700, fill: "#ffffff", gap: 30 });
   const height = Math.ceil(cy + Ry + maxH / 2 + 60);
-  return { svg: frame(spokes + center + cards, height, spec.title), height };
+  return { svg: frame(spokes + center + cards, height, spec.title, t), height };
 }
 
-function cards(spec: ListSpec): Drawn {
+function cards(spec: ListSpec, t: Theme): Drawn {
   const items = spec.items;
   const n = items.length;
   const top = topOf(spec.title);
@@ -601,7 +621,7 @@ function cards(spec: ListSpec): Drawn {
     const offset = ((cols - row.length) * (cw + gap)) / 2; // centre a shorter last row
     row.forEach((it, k) => {
       const i = r * cols + k;
-      const h = hue(i);
+      const h = t.hue(i);
       const x = 48 + offset + k * (cw + gap);
       inner += card(x, y, cw, rh, h.soft);
       inner += badge(i, it, x + 58, y + 58, 30, h);
@@ -610,18 +630,18 @@ function cards(spec: ListSpec): Drawn {
     y += rh + gap;
   }
   const height = y - gap + 64;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
-function split(spec: SplitSpec): Drawn {
+function split(spec: SplitSpec, t: Theme): Drawn {
   const top = topOf(spec.title);
   const tone = spec.tone ?? "neutral";
   const sides: [Hue, Hue] =
     tone === "pros-cons"
       ? [{ c: "#1d7a45", soft: "#e3f3e9" }, { c: "#b3261e", soft: "#fbe7e5" }]
       : tone === "before-after"
-        ? [{ c: "#6b6d80", soft: "#f0f0f6" }, HUES[0]]
-        : [HUES[0], HUES[1]];
+        ? [{ c: "#6b6d80", soft: "#f0f0f6" }, t.primary]
+        : [t.primary, t.hue(1)];
   const gap = 72;
   const cw = (W - 96 - gap) / 2;
   const cols = [spec.left, spec.right].map((side) => side.points.map((p) => fit(p, cw - 104, 20, 3)));
@@ -643,9 +663,9 @@ function split(spec: SplitSpec): Drawn {
       y += lines.length * 27 + 22;
     });
   });
-  if (tone === "before-after") inner += `<circle cx="${W / 2}" cy="${top + ch / 2}" r="26" fill="#ffffff" stroke="${LINE}" stroke-width="2" filter="url(#sh)"/>` + iconSvg(ArrowRight, W / 2, top + ch / 2, 26, ACCENT);
+  if (tone === "before-after") inner += `<circle cx="${W / 2}" cy="${top + ch / 2}" r="26" fill="#ffffff" stroke="${LINE}" stroke-width="2" filter="url(#sh)"/>` + iconSvg(ArrowRight, W / 2, top + ch / 2, 26, t.primary.c);
   const height = top + ch + 64;
-  return { svg: frame(inner, height, spec.title), height };
+  return { svg: frame(inner, height, spec.title, t), height };
 }
 
 /* ------------------------------ checks and entry points ------------------------------ */
@@ -661,6 +681,7 @@ type RawSpec = {
   rows?: { label?: string; values?: string[] }[];
   left?: { label?: string; points?: string[] };
   right?: { label?: string; points?: string[] };
+  palette?: unknown;
 };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -681,6 +702,8 @@ export function validSpec(raw: unknown): DiagramSpec | null {
   const s = raw as RawSpec;
   if (!s || typeof s !== "object") return null;
   const title = clip(s.title, 90) || undefined;
+  // The blog's colour set (set by the app, not the AI); old diagrams have none and stay indigo.
+  const pal = typeof s.palette === "number" && Number.isInteger(s.palette) && s.palette >= 0 && s.palette < PALETTES ? { palette: s.palette } : {};
   // The AI sometimes mixes the formats: lists sent as rows, a comparison without columns, a split without sides.
   const rowItems: RawItem[] = (s.rows ?? []).map((r) => ({ label: r?.label, detail: (r?.values ?? []).filter(Boolean).join(" · ") }));
   const type = str(s.type) ?? "";
@@ -689,7 +712,7 @@ export function validSpec(raw: unknown): DiagramSpec | null {
     const items = toItems(s.items?.length ? s.items : rowItems, LIST_MAX[t]);
     if (items.length < 3) return null;
     const center = t === "hub" || t === "cycle" ? clip(s.center, 40) || undefined : undefined;
-    return { type: t, title, ...(center ? { center } : {}), items };
+    return { type: t, title, ...(center ? { center } : {}), items, ...pal };
   }
   if (type === "compare") {
     const columns = (s.columns ?? []).map((c) => clip(c, 40)).filter(Boolean).slice(0, 3);
@@ -698,7 +721,7 @@ export function validSpec(raw: unknown): DiagramSpec | null {
       .map((r) => ({ label: clip(r?.label, 50), values: columns.map((_, j) => clip(r?.values?.[j], 60)) }))
       .filter((r) => r.label && r.values.some(Boolean))
       .slice(0, 6);
-    return rows.length >= 3 ? { type: "compare", title, columns, rows } : null;
+    return rows.length >= 3 ? { type: "compare", title, columns, rows, ...pal } : null;
   }
   if (type === "split") {
     const side = (x: RawSpec["left"]) => ({ label: clip(x?.label, 30), points: (x?.points ?? []).map((p) => clip(p, 90)).filter(Boolean).slice(0, 5) });
@@ -706,7 +729,7 @@ export function validSpec(raw: unknown): DiagramSpec | null {
     const right = side(s.right);
     if (left.label && right.label && left.points.length >= 2 && right.points.length >= 2) {
       const tone = s.tone === "pros-cons" || s.tone === "before-after" ? s.tone : "neutral";
-      return { type: "split", title, tone, left, right };
+      return { type: "split", title, tone, left, right, ...pal };
     }
     return (s.items?.length ?? 0) >= 3 ? validSpec({ ...s, type: "cards" }) : null;
   }
@@ -714,35 +737,36 @@ export function validSpec(raw: unknown): DiagramSpec | null {
 }
 
 export function renderDiagram(spec: DiagramSpec): { svg: string; width: number; height: number } {
+  const t = themeFor(spec.palette);
   let r: Drawn;
   switch (spec.type) {
     case "compare":
-      r = compare(spec);
+      r = compare(spec, t);
       break;
     case "split":
-      r = split(spec);
+      r = split(spec, t);
       break;
     case "steps":
-      r = spec.items.length >= 5 ? stepsList(spec) : stepsRow(spec);
+      r = spec.items.length >= 5 ? stepsList(spec, t) : stepsRow(spec, t);
       break;
     case "layers":
-      r = layers(spec);
+      r = layers(spec, t);
       break;
     case "cycle":
-      r = cycle(spec);
+      r = cycle(spec, t);
       break;
     case "timeline":
-      r = timeline(spec);
+      r = timeline(spec, t);
       break;
     case "funnel":
     case "pyramid":
-      r = stacked(spec, spec.type);
+      r = stacked(spec, spec.type, t);
       break;
     case "hub":
-      r = hub(spec);
+      r = hub(spec, t);
       break;
     default:
-      r = cards(spec);
+      r = cards(spec, t);
   }
   return { svg: r.svg, width: W, height: Math.round(r.height) };
 }

@@ -1,10 +1,10 @@
 import "server-only";
 import { env } from "@/lib/env";
 import { generateJson, getUsage } from "@/lib/gemini";
-import { cached, storePublicFile } from "@/lib/db";
+import { cached, store, storePublicFile } from "@/lib/db";
 import { plainText, slugify, wordCount } from "@/lib/markdown";
 import { checkQuality, historyItem, savePost, type Actor } from "@/lib/posts";
-import { DIAGRAM_TYPES, ICON_NAMES, diagramUrl, renderDiagram, validSpec, type DiagramSpec } from "@/lib/diagram";
+import { DIAGRAM_TYPES, ICON_NAMES, PALETTES, diagramUrl, renderDiagram, validSpec, type DiagramSpec } from "@/lib/diagram";
 import type { ImageCandidate, PostImage, PostImages, PostRow } from "@/lib/db/types";
 
 /**
@@ -13,9 +13,11 @@ import type { ImageCandidate, PostImage, PostImages, PostRow } from "@/lib/db/ty
  * 1. Plan (one Gemini call): a featured image plus 3-5 in-body images (about one per 400 words), each
  *    placed under the H2 it illustrates. Processes, architectures, steps and comparisons become diagrams;
  *    real-world scenes become photos. Every spot gets what it must show, alt text, a caption and a file name.
- * 2. Source: diagrams are drawn by the app from the section's own text (lib/diagram.ts: steps, layers or
- *    a comparison, in DevVibe colours; one Gemini call each). Photos come from Unsplash and Pixabay
- *    (free APIs, commercial use allowed; chosen Pixabay photos are copied to Supabase storage).
+ * 2. Source: diagrams are drawn by the app from the section's own text (lib/diagram.ts: 10 Napkin-style
+ *    layouts with icons; one Gemini call each). Photos come from Unsplash and Pixabay (free APIs, commercial
+ *    use allowed; chosen Pixabay photos are copied to Supabase storage).
+ *    Every blog gets its own visuals: no photo another blog shows, a colour set unlike the last diagrams,
+ *    and a layout not used recently when several fit equally well (see recentVisuals).
  * 3. Relevance gate: Gemini looks at every candidate photo and scores it against what the spot must show.
  *    Only a clear match (8/10+) is used. If none passes, it tries one better search; if that fails too,
  *    the spot stays empty with a note for the writer. An irrelevant image is never inserted.
@@ -26,6 +28,68 @@ const MAX_DIAGRAMS = 1;
 const SKIP_SECTION = /\b(faq|frequently asked|conclusion|final thoughts|wrapping up|summary|next steps?|get started|contact|talk to|let'?s talk|key takeaways|quick answer|tl;?dr|introduction|intro)\b/i;
 /** Sections that explain something a diagram shows better than a photo. */
 const PROCESS = /\b(steps?|process|how to|framework|architecture|pipeline|workflow|migrat\w*|roadmap|phases?|stages?|lifecycle|vs\.?|versus|compar\w*|approach(es)?|strateg(y|ies)|layers?|flow|integration|stack|benefits?|features?|use cases?|components?|types of|levels?|maturity|timeline|cycle|loop|pros|cons|advantages|challenges|factors|pillars|principles)\b/i;
+
+/* ------------------------------ every blog its own visuals ------------------------------ */
+
+/**
+ * What other blogs already show. Photos used in any published post, or in any post from the last 90 days,
+ * are never used again. The layouts and colour sets of the 10 most recent diagrams steer the next one:
+ * the best-fitting layout still wins, variety only decides between layouts that fit about equally well.
+ */
+export type Visuals = { used: Set<string>; layouts: string[]; palettes: number[] };
+
+async function recentVisuals(postId: string): Promise<Visuals> {
+  const since = Date.now() - 90 * 86400000;
+  const posts = (await store().list<PostRow>("posts", { order: ["created_at", "desc"], limit: 400 }))
+    .filter((p) => p.id !== postId && p.status !== "archived" && p.images?.items?.length)
+    .sort((a, b) => Date.parse(b.images!.at || b.created_at) - Date.parse(a.images!.at || a.created_at));
+  const v: Visuals = { used: new Set(), layouts: [], palettes: [] };
+  for (const p of posts) {
+    const items = p.images!.items;
+    if (p.status === "published" || Date.parse(p.images!.at || p.created_at) >= since) {
+      for (const i of items) if (i.status === "ready" && i.photoId) v.used.add(i.photoId);
+    }
+    const d = items.find((i) => i.kind === "diagram" && i.status === "ready" && i.diagram);
+    if (!d || v.layouts.length >= 10) continue;
+    try {
+      const s = JSON.parse(d.diagram!) as { type?: unknown; palette?: unknown };
+      if (typeof s.type !== "string") continue;
+      v.layouts.push(s.type);
+      v.palettes.push(typeof s.palette === "number" ? s.palette : 0);
+    } catch {
+      /* an old or broken spec: skip it */
+    }
+  }
+  return v;
+}
+
+/** The blog's colour set: not one of the 3 most recent diagrams' sets, and the same each time for the same post. */
+function pickPalette(postId: string, recent: number[]): number {
+  let h = 0;
+  for (const ch of postId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const avoid = new Set(recent.slice(0, 3));
+  for (let k = 0; k < PALETTES; k++) {
+    const p = (h + k) % PALETTES;
+    if (!avoid.has(p)) return p;
+  }
+  return h % PALETTES;
+}
+
+/** What the AI is told about recent layouts, and the one layout it should not use a third time in a row. */
+function layoutAdvice(v: Visuals): { text: string; avoid?: string } {
+  if (!v.layouts.length) return { text: "Pick the layout that fits this section best." };
+  const avoid = v.layouts.length >= 2 && v.layouts[0] === v.layouts[1] ? v.layouts[0] : undefined;
+  return {
+    avoid,
+    text: [
+      `Layouts used by the most recent blogs' diagrams (newest first): ${v.layouts.join(", ")}.`,
+      "Pick the layout that fits this section best. When two or more layouts fit about equally well, pick one that was not used recently, so every blog looks different.",
+      avoid ? `Do not use "${avoid}" (the last two blogs used it) unless the section can only be shown that way.` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  };
+}
 
 /** Google's free models are often briefly overloaded (503/504): wait a few seconds and try again. */
 async function retrying<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
@@ -111,7 +175,8 @@ async function planImages(post: PostRow): Promise<{ featured: PlanSlot; inline: 
 /* ------------------------------ diagrams (drawn by the app) ------------------------------ */
 
 /** One Gemini call: the section as a Napkin-style infographic (the AI picks the layout and the icons). */
-async function writeDiagram(post: PostRow, sec: Section): Promise<{ spec: DiagramSpec; brief: string; alt: string; caption: string } | null> {
+async function writeDiagram(post: PostRow, sec: Section, v: Visuals): Promise<{ spec: DiagramSpec; brief: string; alt: string; caption: string } | null> {
+  const advice = layoutAdvice(v);
   const s = { type: "string" };
   const item = { type: "object", properties: { label: s, detail: s, icon: { type: "string", enum: ICON_NAMES } }, required: ["label"] };
   const side = { type: "object", properties: { label: s, points: { type: "array", items: s } }, required: ["label", "points"] };
@@ -153,17 +218,24 @@ async function writeDiagram(post: PostRow, sec: Section): Promise<{ spec: Diagra
       "- pyramid: levels of a hierarchy or maturity model, the peak first and the foundation last (items: 3-5)",
       "- compare: 2-3 options compared on criteria (columns: option names; rows: 3-6 criteria with one short value per column; write Yes or No where it fits)",
       "- split: pros vs cons, before vs after, or two sides (left and right: a label and 2-5 short points; tone: pros-cons, before-after or neutral)",
+      advice.text,
       "Give each item the icon from the list that best matches its meaning; leave icon empty if none fits.",
       "Keep the text short, it must fit small cards: labels max 4 words; details, values and points are short phrases of max 8 words (not full sentences); center max 4 words; title max 8 words.",
       "brief: one sentence saying what the diagram shows. alt: max 120 characters. caption: max 90 characters.",
     ].join("\n"),
   });
-  const spec = validSpec(data);
-  if (!spec) console.error("[images] unusable diagram from the AI:", JSON.stringify(data).slice(0, 600));
-  return spec ? { spec, brief: data.brief, alt: data.alt, caption: data.caption } : null;
+  let spec = validSpec(data);
+  if (!spec) {
+    console.error("[images] unusable diagram from the AI:", JSON.stringify(data).slice(0, 600));
+    return null;
+  }
+  // A hub and cards show the same unordered content, so a third hub (or cards) in a row can safely switch.
+  if (spec.type === advice.avoid && (spec.type === "hub" || spec.type === "cards")) spec = { ...spec, type: spec.type === "hub" ? "cards" : "hub" };
+  spec = { ...spec, palette: pickPalette(post.id, v.palettes) };
+  return { spec, brief: data.brief, alt: data.alt, caption: data.caption };
 }
 
-async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undefined, used: Set<string>): Promise<PostImage> {
+async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undefined, v: Visuals): Promise<PostImage> {
   let failure = !sec ? "section not found" : "";
   let aiError = false;
   let d: Awaited<ReturnType<typeof writeDiagram>> = null;
@@ -174,7 +246,7 @@ async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undef
       aiError = true;
       break;
     }
-    d = await retrying(() => writeDiagram(post, sec)).catch((err) => {
+    d = await retrying(() => writeDiagram(post, sec, v)).catch((err) => {
       failure = err instanceof Error ? err.message.slice(0, 140) : String(err);
       aiError = true;
       console.error("[images] diagram", failure);
@@ -205,7 +277,7 @@ async function sourceDiagram(img: PostImage, post: PostRow, sec: Section | undef
     };
   }
   // No diagram could be made: try a matching photo instead (and say why if that fails too).
-  const photo = await sourcePhoto({ ...img, kind: "photo" }, post, used);
+  const photo = await sourcePhoto({ ...img, kind: "photo" }, post, v);
   return photo.status === "ready"
     ? photo
     : { ...photo, kind: "diagram", retry: photo.retry || aiError || undefined, why: `A diagram fits here, but it could not be made (${failure}). ${photo.why ?? ""}`.trim() };
@@ -416,7 +488,7 @@ async function judge(slot: Pick<PostImage, "brief" | "role">, post: PostRow, pho
 }
 
 /** Finds a relevant photo for one spot (or leaves it missing with the reason). */
-async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Promise<PostImage> {
+async function sourcePhoto(img: PostImage, post: PostRow, v: Visuals): Promise<PostImage> {
   if (!photosEnabled()) return { ...img, status: "missing", why: "No photo key yet (UNSPLASH_ACCESS_KEY or PIXABAY_API_KEY), so a person adds this photo." };
   let query = img.query;
   const problems = new Set<string>();
@@ -425,7 +497,8 @@ async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Pr
     if ((await checksLeft()) <= 0) return { ...img, status: "missing", retry: true, why: "Today's image-check limit is used. The next scheduler run tries this spot again." };
     const found = await searchPhotos(query);
     found.problems.forEach((p) => problems.add(p));
-    const photos = found.photos.filter((p) => !used.has(p.id));
+    // Never a photo this post or another blog already shows.
+    const photos = found.photos.filter((p) => !v.used.has(p.id));
     if (!photos.length) {
       // Nothing found: one more try with a shorter, broader phrase.
       const shorter = query.split(/\s+/).slice(0, 2).join(" ");
@@ -440,7 +513,7 @@ async function sourcePhoto(img: PostImage, post: PostRow, used: Set<string>): Pr
     const passing = scored.filter((s) => s.score >= MIN_SCORE);
     if (passing.length) {
       const [best, ...others] = passing;
-      used.add(best.photo.id);
+      v.used.add(best.photo.id);
       const c = toCandidate(best.photo, img.role);
       const src = await finalizePhoto(c, post.id, img.filename);
       return {
@@ -487,10 +560,10 @@ function toImage(p: PlanSlot, role: PostImage["role"], id: string, secs: { index
 }
 
 /** One spot: a diagram or a photo. An AI error or a limit leaves it missing, marked to try again. */
-async function sourceSpot(img: PostImage, post: PostRow, secs: Section[], used: Set<string>): Promise<PostImage> {
+async function sourceSpot(img: PostImage, post: PostRow, secs: Section[], v: Visuals): Promise<PostImage> {
   try {
     const sec = secs.find((s) => s.index === img.afterIndex);
-    return img.kind === "diagram" ? await sourceDiagram(img, post, sec, used) : await sourcePhoto(img, post, used);
+    return img.kind === "diagram" ? await sourceDiagram(img, post, sec, v) : await sourcePhoto(img, post, v);
   } catch (err) {
     return { ...img, status: "missing", retry: true, why: err instanceof Error ? err.message.slice(0, 160) : String(err) };
   }
@@ -507,7 +580,8 @@ export async function fillImages(post: PostRow, actor: Actor): Promise<{ post: P
   }
   if (!post.draft_md) throw new Error("Write the draft first.");
   const secs = sections(post.draft_md);
-  const used = new Set(post.images.items.map((i) => i.photoId).filter((x): x is string => !!x));
+  const v = await recentVisuals(post.id);
+  for (const i of post.images.items) if (i.photoId) v.used.add(i.photoId);
   const items: PostImage[] = [];
   let filled = 0;
   for (const img of post.images.items) {
@@ -515,7 +589,7 @@ export async function fillImages(post: PostRow, actor: Actor): Promise<{ post: P
       items.push(img);
       continue;
     }
-    const next = await sourceSpot(img, post, secs, used);
+    const next = await sourceSpot(img, post, secs, v);
     if (next.status === "ready") filled++;
     items.push(next);
   }
@@ -563,9 +637,9 @@ export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: 
     if (spot) spot.kind = "diagram";
   }
 
-  const used = new Set<string>();
+  const v = await recentVisuals(post.id);
   const items: PostImage[] = [];
-  for (const img of planned) items.push(await sourceSpot(img, post, secs, used));
+  for (const img of planned) items.push(await sourceSpot(img, post, secs, v));
   const ready = items.filter((i) => i.status === "ready").length;
   const images: PostImages = { items, at: new Date().toISOString(), note: photosEnabled() ? undefined : "Add UNSPLASH_ACCESS_KEY or PIXABAY_API_KEY for photos; diagrams work without them." };
   const next = await savePost(post.id, {
@@ -576,13 +650,21 @@ export async function applyImages(post: PostRow, actor: Actor): Promise<{ post: 
   return { post: await savePost(post.id, { quality }), ready, missing: items.length - ready };
 }
 
-/** Next photo that also passed the relevance check (Pixabay photos are copied to storage when chosen). */
+/**
+ * Next photo that also passed the relevance check (Pixabay photos are copied to storage when chosen).
+ * Photos that another spot of this post or another blog now shows are skipped.
+ */
 export async function swapImage(post: PostRow, id: string): Promise<PostImages> {
   const images = post.images!;
+  const taken = (await recentVisuals(post.id)).used;
+  for (const i of images.items) if (i.id !== id && i.photoId) taken.add(i.photoId);
   const items = await Promise.all(
     images.items.map(async (img) => {
       if (img.id !== id || !img.alternatives?.length || !img.src) return img;
-      const [next, ...rest] = img.alternatives;
+      const k = img.alternatives.findIndex((a) => !a.photoId || !taken.has(a.photoId));
+      if (k < 0) throw new Error("The other matching photos are already used in other blogs. Find images again, or use your own image.");
+      const next = img.alternatives[k];
+      const rest = img.alternatives.filter((_, j) => j !== k);
       const src = await finalizePhoto(next, post.id, img.filename);
       const current: ImageCandidate = { src: img.src, thumb: img.thumb ?? img.src, width: img.width ?? 0, height: img.height ?? 0, credit: img.credit!, score: img.score ?? 0, why: img.why ?? "", photoId: img.photoId };
       return {
