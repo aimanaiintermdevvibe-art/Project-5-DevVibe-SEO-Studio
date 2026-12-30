@@ -36,7 +36,7 @@ export function domainOf(input: string): string {
   }
 }
 
-const sameSite = (domain: string, target: string) => domain === target || domain.endsWith(`.${target}`);
+export const sameSite = (domain: string, target: string) => domain === target || domain.endsWith(`.${target}`);
 
 export async function getCompetitors(): Promise<string[]> {
   return getSetting<string[]>("backlinks:competitors", []);

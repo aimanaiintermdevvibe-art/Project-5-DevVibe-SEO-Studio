@@ -327,7 +327,7 @@ export type CacheRow = { id: string; created_at: string; value: unknown };
 
 /* ------------------------------ in-app alerts ------------------------------ */
 
-export type NotificationType = "approval" | "decision" | "hot-trends" | "auto-draft" | "publish-reminder" | "weekly-report" | "ai-answers" | "scan" | "system";
+export type NotificationType = "approval" | "decision" | "hot-trends" | "auto-draft" | "publish-reminder" | "weekly-report" | "ai-answers" | "backlinks" | "scan" | "system";
 
 export type NotificationRow = {
   id: string;
@@ -448,6 +448,106 @@ export type LinkTaskRow = {
   last_checked?: string;
   check_note?: string;
   created_by?: string;
+  created_at: string;
+  updated_at: string;
+  history: HistoryItem[];
+};
+
+/* ---------- Backlinks part 2: Q&A answers, Web 2.0 articles, outreach (all in the "links" table) ---------- */
+
+export type QuestionSource = "stackexchange" | "hackernews" | "reddit" | "quora" | "forum";
+export type QuestionStatus = "new" | "drafted" | "posted" | "skipped";
+
+/** A question on a Q&A site or forum that DevVibe can answer helpfully (a person posts the answer). */
+export type QuestionRow = {
+  id: string;
+  kind: "question";
+  target: string;
+  status: QuestionStatus;
+  source: QuestionSource;
+  /** "Stack Overflow", "r/SaaS", "Quora", "forum.example.com". */
+  site: string;
+  url: string;
+  /** Where to read the full question: "se:<site>:<id>" or "hn:<id>". */
+  ref?: string;
+  title: string;
+  excerpt?: string;
+  tags?: string[];
+  service: string;
+  sub_service?: string | null;
+  asked_at?: string;
+  answers?: number;
+  views?: number;
+  score?: number;
+  answered?: boolean;
+  /** How worth answering it is (0-100): fit, buyer intent, freshness, few answers. */
+  rank: number;
+  found_at: string;
+  found_by: string;
+  draft?: { text: string; link_url?: string; link_reason?: string; fit?: number; notes?: string; model: string; at: string; by: string };
+  answer_url?: string;
+  task_id?: string;
+  created_at: string;
+  updated_at: string;
+  history: HistoryItem[];
+};
+
+export type RepostPlatform = "medium" | "linkedin" | "devto" | "hashnode";
+
+/** A blog post rewritten for a Web 2.0 platform; a person publishes it from the company account. */
+export type RepostRow = {
+  id: string;
+  kind: "repost";
+  target: string;
+  status: "draft" | "posted";
+  platform: RepostPlatform;
+  source_url: string;
+  source_title: string;
+  post_id?: string;
+  title: string;
+  subtitle?: string;
+  body: string;
+  tags: string[];
+  /** Share of 8-word runs copied from the original (0-100): high means too close to it. */
+  overlap: number;
+  model: string;
+  created_by: string;
+  page_url?: string;
+  task_id?: string;
+  created_at: string;
+  updated_at: string;
+  history: HistoryItem[];
+};
+
+export type OutreachType = "mention" | "resource" | "broken";
+export type OutreachStatus = "new" | "drafted" | "sent" | "skipped";
+
+/** A page worth an email: it names DevVibe without a link, lists resources, or has broken links. */
+export type OutreachRow = {
+  id: string;
+  kind: "outreach";
+  target: string;
+  status: OutreachStatus;
+  type: OutreachType;
+  page_url: string;
+  domain: string;
+  title: string;
+  snippet?: string;
+  found_via: string;
+  /** The site blocks automatic checks: a person opens it to see whether we are mentioned and linked. */
+  unchecked?: boolean;
+  service?: string;
+  sub_service?: string | null;
+  contact?: { emails: string[]; contact_url?: string; author?: string };
+  /** Dead outbound links on the page (404/410 or the site no longer exists). */
+  broken?: { url: string; text?: string; status: string }[];
+  /** Competitors the page links to. */
+  competitors?: string[];
+  outbound?: number;
+  our_url?: string;
+  our_title?: string;
+  draft?: { subject: string; body: string; model: string; at: string; by: string };
+  task_id?: string;
   created_at: string;
   updated_at: string;
   history: HistoryItem[];

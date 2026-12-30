@@ -4,7 +4,7 @@
 #   task=scan   (05:07 and 17:07 PKT, cron "7 5,17 * * *"):
 #     1. live trends + keyword research for every DevVibe service, in-app alerts, publish reminders
 #     2. loop over every service: auto-draft its best topic (brief + AI draft + quality gate), one request each
-#   task=weekly (Monday 10:30 PKT, cron "30 10 * * 1"): site health check, weekly analytics and learning, AI answers check.
+#   task=weekly (Monday 10:30 PKT, cron "30 10 * * 1"): site health check, weekly analytics and learning, AI answers check, backlinks.
 # Add two repository secrets: APP_URL (e.g. https://project-5-devvibe-seo-studio.onrender.com) and CRON_SECRET (same as in Render).
 # The first request also wakes the free Render service if it was sleeping.
 name: scheduler
@@ -92,7 +92,7 @@ jobs:
           head -c 3000 out.json; echo
           test "$code" = "200"
 
-      - name: Weekly backlink check (are our links still live?)
+      - name: Weekly backlinks (links still live? new questions and mentions)
         if: always() && steps.pick.outputs.task == 'weekly'
         run: |
           code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=links")

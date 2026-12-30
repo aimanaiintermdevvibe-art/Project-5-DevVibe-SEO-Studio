@@ -45,6 +45,26 @@ import {
   updateTask,
   writeProfileKit,
 } from "@/lib/backlinks";
+import {
+  draftAnswer,
+  draftEmail,
+  findBrokenOnGap,
+  findMentions,
+  findQuestionsFree,
+  findQuestionsWithGoogle,
+  findResourcePages,
+  GOOGLE_WHERE,
+  markOutreachSent,
+  markQuestionPosted,
+  markRepostPosted,
+  OUTREACH_STATUSES,
+  PLATFORMS,
+  QUESTION_STATUSES,
+  removeRepost,
+  setOutreachStatus,
+  setQuestionStatus,
+  writeRepost,
+} from "@/lib/linkbuilding";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -1261,7 +1281,8 @@ export async function updateProfileAction(_: ActionState, fd: FormData): Promise
 /** Supabase answers this when the new "links" table has not been created yet. */
 function linksTableHint(err: unknown): never {
   const msg = err instanceof Error ? err.message : String(err);
-  if (/links|relation|does not exist|schema cache/i.test(msg)) throw new Error("The backlinks table is missing: run supabase/schema.sql once more in Supabase (SQL Editor → paste → Run). It only adds what is missing.");
+  // Only Supabase's own "no such table" errors: our messages also mention links.
+  if (/public\.links|relation "?(public\.)?links"? does not exist|table '?(public\.)?links'?|schema cache/i.test(msg)) throw new Error("The backlinks table is missing: run supabase/schema.sql once more in Supabase (SQL Editor → paste → Run). It only adds what is missing.");
   throw err;
 }
 
@@ -1349,5 +1370,137 @@ export async function writeProfileKitAction(_: ActionState): Promise<ActionState
     await requireUser(["admin", "approver"]);
     const kit = await writeProfileKit();
     return `Profile text written (${kit.model}). Copy it into each directory.`;
+  });
+}
+
+/* ======================= backlinks part 2: Q&A answers, Web 2.0 articles, outreach ======================= */
+
+const pick = <T extends string>(value: string, allowed: Record<T, unknown>): T => {
+  if (!(value in allowed)) throw new Error("Choose one of the options.");
+  return value as T;
+};
+
+/** "service|sub" from a sub-service select. */
+function subTarget(fd: FormData): { service: string; sub: string } {
+  const [service, sub] = s(fd, "target").split("|");
+  if (!service || !sub) throw new Error("Choose a sub-service.");
+  return { service, sub };
+}
+
+const findNote = (r: { found: number; added: number; kept: number; notes: string[] }) =>
+  `${r.added} new question(s) worth answering (${r.kept} match our services out of ${r.found} found).${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`;
+
+export async function findQuestionsFreeAction(_: ActionState): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    return findNote(await findQuestionsFree(user.name).catch(linksTableHint));
+  });
+}
+
+export async function findQuestionsGoogleAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const { service, sub } = subTarget(fd);
+    const where = pick(s(fd, "where"), GOOGLE_WHERE);
+    return `Google (${GOOGLE_WHERE[where]}): ${findNote(await findQuestionsWithGoogle(service, sub, where, user.name).catch(linksTableHint))}`;
+  });
+}
+
+export async function draftAnswerAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const q = await draftAnswer(s(fd, "id"), user.name);
+    return `Answer drafted (${q.draft?.model}). Read it, make it yours, then post it from your own account.`;
+  });
+}
+
+export async function markQuestionPostedAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const withLink = fd.get("with_link") === "on";
+    await markQuestionPosted(s(fd, "id"), s(fd, "answer_url"), withLink, user.name);
+    return withLink ? "Marked as posted and added to the link tracker (checked every Monday)." : "Marked as posted.";
+  });
+}
+
+export async function setQuestionStatusAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const q = await setQuestionStatus(s(fd, "id"), pick(s(fd, "status"), QUESTION_STATUSES), user.name);
+    return q.status === "skipped" ? "Skipped." : "Back on the list.";
+  });
+}
+
+export async function writeRepostAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const platform = pick(s(fd, "platform"), PLATFORMS);
+    const r = await writeRepost(s(fd, "source"), platform, user.name).catch(linksTableHint);
+    return `${PLATFORMS[platform].name} version written (${r.model})${r.overlap >= 25 ? `, but ${r.overlap}% of it repeats the original word for word: write it again or edit it before publishing` : ""}.`;
+  });
+}
+
+export async function markRepostPostedAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    await markRepostPosted(s(fd, "id"), s(fd, "page_url"), user.name);
+    return "Marked as published and added to the link tracker.";
+  });
+}
+
+export async function removeRepostAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    await removeRepost(s(fd, "id"));
+    return "Removed.";
+  });
+}
+
+export async function findMentionsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const r = await findMentions(user.name, fd.get("google") === "on").catch(linksTableHint);
+    return `Checked ${r.checked} page(s): ${r.unlinked} new page(s) name DevVibe without a link${r.linked ? `, ${r.linked} already link to us (added to our backlinks)` : ""}.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`;
+  });
+}
+
+export async function findResourcePagesAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const { service, sub } = subTarget(fd);
+    const r = await findResourcePages(service, sub, fd.get("authority") === "on", user.name).catch(linksTableHint);
+    return `Checked ${r.checked} page(s): ${r.added} new resource page(s), ${r.withBroken} with broken links.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`;
+  });
+}
+
+export async function findBrokenOnGapAction(_: ActionState): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const r = await findBrokenOnGap(user.name).catch(linksTableHint);
+    return `Checked ${r.checked} link-gap page(s): ${r.withBroken} have broken links (${r.added} new).${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`;
+  });
+}
+
+export async function draftEmailAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const o = await draftEmail(s(fd, "id"), s(fd, "our_url") || undefined, user.name);
+    return `Email drafted (${o.draft?.model}). Check it, then send it from your own email.`;
+  });
+}
+
+export async function markOutreachSentAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    await markOutreachSent(s(fd, "id"), user.name);
+    return "Marked as sent. The page is in the link tracker: the Monday check notices when our link appears.";
+  });
+}
+
+export async function setOutreachStatusAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const o = await setOutreachStatus(s(fd, "id"), pick(s(fd, "status"), OUTREACH_STATUSES), user.name);
+    return o.status === "skipped" ? "Skipped." : "Back on the list.";
   });
 }

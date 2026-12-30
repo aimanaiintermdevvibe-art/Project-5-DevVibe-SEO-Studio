@@ -16,6 +16,7 @@ import {
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { CopyButton } from "@/components/CopyButton";
+import { BacklinkTabs } from "@/components/BacklinkTabs";
 import { fmtDate, PageHead, safeHref } from "@/components/ui";
 import {
   addLinkTaskAction,
@@ -157,13 +158,15 @@ export default async function BacklinksPage() {
     <>
       <PageHead
         title="Backlinks"
-        sub="Free backlink building with a person in the loop: import backlink lists from free tools, find the sites that link to competitors but not to us, list DevVibe in real directories, and track every link we build (checked every Monday). No bots or automatic posting: Google treats those as link spam."
+        sub="Free backlink building with a person in the loop: import backlink lists from free tools, find the sites that link to competitors but not to us, list DevVibe in real directories, answer questions, republish posts, send outreach emails, and track every link we build (checked every Monday). No bots or automatic posting: Google treats those as link spam."
         actions={
           <ActionForm action={checkLinksNowAction}>
             <SubmitButton pending="Checking links…">Check links now</SubmitButton>
           </ActionForm>
         }
       />
+
+      <BacklinkTabs active="overview" />
 
       {missing ? (
         <div className="notice warn">

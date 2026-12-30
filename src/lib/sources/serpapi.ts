@@ -9,7 +9,7 @@ import { fetchJson } from "./http";
  */
 
 export type SerpResult = {
-  organic: { position: number; title: string; link: string; snippet?: string; domain: string }[];
+  organic: { position: number; title: string; link: string; snippet?: string; date?: string; domain: string }[];
   questions: string[];
   related: string[];
 };
@@ -26,16 +26,18 @@ export function serpEnabled() {
   return !!env.serpApiKey;
 }
 
-export async function googleSearch(query: string, country: string): Promise<SerpResult> {
+/** `tbs` limits the dates (e.g. "qdr:y" = past year); results are cached separately per setting. */
+export async function googleSearch(query: string, country: string, opts: { tbs?: string } = {}): Promise<SerpResult> {
   if (!env.serpApiKey) throw new Error("SerpApi key is not set yet. Add SERPAPI_KEY to .env.local to find competitors automatically.");
-  const key = `serp:${country.toLowerCase()}:${query.toLowerCase().trim()}`;
+  const key = `serp:${country.toLowerCase()}:${opts.tbs ? `${opts.tbs}:` : ""}${query.toLowerCase().trim()}`;
   return cached(key, 7 * 24 * 60, async () => {
     const usage = await serpUsage();
     if (usage.used >= usage.limit) throw new Error(`SerpApi free searches for this month are used (${usage.used}/${usage.limit}).`);
     const params = new URLSearchParams({ engine: "google", q: query, gl: country.toLowerCase(), hl: "en", num: "10", api_key: env.serpApiKey! });
+    if (opts.tbs) params.set("tbs", opts.tbs);
     const data = await fetchJson<{
       error?: string;
-      organic_results?: { position: number; title: string; link: string; snippet?: string }[];
+      organic_results?: { position: number; title: string; link: string; snippet?: string; date?: string }[];
       related_questions?: { question: string }[];
       related_searches?: { query: string }[];
     }>(`https://serpapi.com/search.json?${params}`, { timeoutMs: 30000 });

@@ -298,6 +298,11 @@ details > summary { cursor: pointer; color: var(--accent); font-weight: 600; fon
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; font: 600 13px var(--body); color: var(--muted); cursor: pointer; }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.tabs.page-tabs { margin: -4px 0 16px; flex-wrap: wrap; overflow-x: auto; }
+.tabs a { padding: 8px 12px; font: 600 13px var(--body); color: var(--muted); border-bottom: 2px solid transparent; text-decoration: none; white-space: nowrap; }
+.tabs a:hover { color: var(--ink); }
+.tabs a.on { color: var(--accent); border-bottom-color: var(--accent); }
+.draft-text { white-space: pre-wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.55; max-height: 420px; overflow: auto; }
 .empty { color: var(--muted); padding: 18px; text-align: center; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 .loading { color: var(--muted); padding: 24px; text-align: center; }
 .clock { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
