@@ -394,3 +394,61 @@ export type LeadRow = {
   created_by?: string;
   created_by_name?: string;
 };
+
+/* ------------------------------ backlinks (table "links") ------------------------------ */
+
+/** How a link passes value: dofollow, or marked nofollow / ugc (user content) / sponsored. */
+export type LinkRel = "dofollow" | "nofollow" | "ugc" | "sponsored" | "unknown";
+
+/** A backlink imported from a free tool (Search Console, Bing, Ahrefs' free checker, Moz) for us or a competitor. */
+export type BacklinkRow = {
+  id: string;
+  kind: "backlink";
+  /** Domain the link points to: devvibe.com or a competitor. */
+  target: string;
+  status: "live";
+  source_domain: string;
+  /** The linking page (missing when a tool only lists linking sites). */
+  source_url?: string;
+  target_url?: string;
+  anchor?: string;
+  rel?: LinkRel;
+  /** Domain/authority score the tool showed (Ahrefs DR, Moz DA, Semrush AS), if any. */
+  authority?: number;
+  tool: string;
+  first_seen: string;
+  last_seen: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LinkTaskType = "directory" | "profile" | "qa" | "web2" | "outreach" | "pr" | "other";
+/** planned → posted (submitted / published, waiting for the link) → live (link found) | lost (was live, gone) | rejected. */
+export type LinkTaskStatus = "planned" | "posted" | "live" | "lost" | "rejected";
+
+/** A link the team builds; the app checks the page every week. */
+export type LinkTaskRow = {
+  id: string;
+  kind: "task";
+  target: string;
+  status: LinkTaskStatus;
+  type: LinkTaskType;
+  /** Site name or domain (e.g. "Clutch"). */
+  site: string;
+  /** Where to sign up or post (submission page). */
+  site_url?: string;
+  /** The page that carries (or will carry) our link: a profile, answer or article. */
+  page_url?: string;
+  /** Our page the link should point to. */
+  target_url?: string;
+  rel?: LinkRel;
+  notes?: string;
+  /** Directory from the checklist (lib/backlinks.ts DIRECTORIES). */
+  directory_id?: string;
+  last_checked?: string;
+  check_note?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+  history: HistoryItem[];
+};

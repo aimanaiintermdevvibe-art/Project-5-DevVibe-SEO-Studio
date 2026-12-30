@@ -91,3 +91,10 @@ jobs:
           code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=citations")
           head -c 3000 out.json; echo
           test "$code" = "200"
+
+      - name: Weekly backlink check (are our links still live?)
+        if: always() && steps.pick.outputs.task == 'weekly'
+        run: |
+          code=$(curl -s -o out.json -w "%{http_code}" --max-time 600 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron?task=links")
+          head -c 3000 out.json; echo
+          test "$code" = "200"

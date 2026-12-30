@@ -11,9 +11,10 @@ const LINKS = [
   { href: "/posts", label: "Posts", num: "04" },
   { href: "/analytics", label: "Analytics", num: "05" },
   { href: "/ai-answers", label: "AI answers", num: "06" },
-  { href: "/leads", label: "Leads", num: "07" },
-  { href: "/site-health", label: "Site health", num: "08" },
-  { href: "/settings", label: "Settings", num: "09" },
+  { href: "/backlinks", label: "Backlinks", num: "07" },
+  { href: "/leads", label: "Leads", num: "08" },
+  { href: "/site-health", label: "Site health", num: "09" },
+  { href: "/settings", label: "Settings", num: "10" },
 ];
 
 function Nav({ path }: { path: string | null }) {

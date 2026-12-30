@@ -7,6 +7,7 @@ import { autoDraftAll, autoDraftService, autoImagesService } from "@/lib/autodra
 import { runWeeklyAnalytics } from "@/lib/analytics";
 import { runCitationCheck } from "@/lib/citations";
 import { SERVICES } from "@/lib/taxonomy";
+import { checkAllTasks } from "@/lib/backlinks";
 
 /**
  * Scheduler endpoint, called by the free GitHub Actions workflow (.github/workflows/scheduler.yml).
@@ -17,6 +18,7 @@ import { SERVICES } from "@/lib/taxonomy";
  *   GET /api/cron?task=crawl                -> weekly site health check
  *   GET /api/cron?task=analytics            -> weekly analytics and learning (after the crawl)
  *   GET /api/cron?task=citations            -> weekly AI answers check: does Google AI Mode / Gemini name DevVibe?
+ *   GET /api/cron?task=links                -> weekly backlink check: are the links we built still live (dofollow?)
  *   GET /api/cron?task=reminders            -> publish reminders only
  * Requires the header:  Authorization: Bearer <CRON_SECRET>
  */
@@ -49,6 +51,7 @@ export async function GET(req: Request) {
       const r = await runCitationCheck("cron");
       return Response.json({ ok: true, task, summary: r.summary, changes: r.changes, notes: r.notes, ms: r.ms });
     }
+    if (task === "links") return Response.json({ ok: true, task, ...(await checkAllTasks()) });
     if (task === "draft" || task === "images") {
       const service = params.get("service") ?? "";
       if (!SERVICES.some((s) => s.slug === service)) return Response.json({ ok: false, task, error: "Unknown service" }, { status: 400 });

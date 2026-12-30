@@ -10,7 +10,7 @@ import { env } from "@/lib/env";
  * - Local JSON file in .data/ (your PC, demo): used when Supabase keys are missing.
  */
 
-export type Table = "users" | "settings" | "trends" | "posts" | "events" | "crawls" | "cache" | "notifications" | "keywords" | "leads" | "analytics";
+export type Table = "users" | "settings" | "trends" | "posts" | "events" | "crawls" | "cache" | "notifications" | "keywords" | "leads" | "analytics" | "links";
 type Value = string | number | boolean | null;
 export type Row = { id: string } & Record<string, unknown>;
 
@@ -48,9 +48,10 @@ const COLUMNS: Record<Table, string[]> = {
   keywords: ["id", "status", "service", "audience", "score", "created_at", "updated_at"],
   leads: ["id", "post_id", "created_at"],
   analytics: ["id", "created_at"],
+  links: ["id", "kind", "target", "status", "created_at", "updated_at"],
 };
 
-const HAS_UPDATED_AT = new Set<Table>(["users", "settings", "trends", "posts", "keywords"]);
+const HAS_UPDATED_AT = new Set<Table>(["users", "settings", "trends", "posts", "keywords", "links"]);
 
 function nowIso() {
   return new Date().toISOString();

@@ -30,7 +30,21 @@ import { caseStudiesFromHtml, unzipHtml, type HtmlFile } from "@/lib/caseimport"
 import { geminiStatus } from "@/lib/gemini";
 import { env } from "@/lib/env";
 import type { ActionState } from "@/components/ActionForm";
-import type { KeywordRow, LeadChannel, LeadRow, Opportunity, PostImages, PostRow, Role, SafeUser, SourceType, TrendRow, UserRow } from "@/lib/db/types";
+import type { KeywordRow, LeadChannel, LeadRow, LinkTaskStatus, LinkTaskType, Opportunity, PostImages, PostRow, Role, SafeUser, SourceType, TrendRow, UserRow } from "@/lib/db/types";
+import {
+  addTask,
+  checkAllTasks,
+  DIRECTORIES,
+  domainOf,
+  importBacklinks,
+  OUR_DOMAIN,
+  removeTask,
+  saveCompetitors,
+  TASK_STATUSES,
+  TASK_TYPES,
+  updateTask,
+  writeProfileKit,
+} from "@/lib/backlinks";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -1239,5 +1253,101 @@ export async function updateProfileAction(_: ActionState, fd: FormData): Promise
     }
     await store().update("users", me.id, patch);
     return "Profile saved.";
+  });
+}
+
+/* ================================ backlinks ================================ */
+
+/** Supabase answers this when the new "links" table has not been created yet. */
+function linksTableHint(err: unknown): never {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/links|relation|does not exist|schema cache/i.test(msg)) throw new Error("The backlinks table is missing: run supabase/schema.sql once more in Supabase (SQL Editor → paste → Run). It only adds what is missing.");
+  throw err;
+}
+
+export async function importBacklinksAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    const file = fd.get("file");
+    let text = s(fd, "list");
+    if (file instanceof File && file.size) {
+      if (file.size > 5 * 1024 * 1024) throw new Error("The file is over 5 MB.");
+      text = await file.text();
+    }
+    if (!text) throw new Error("Upload the tool's CSV export, or paste its list of linking pages.");
+    const target = s(fd, "target") === "__ours" ? OUR_DOMAIN : s(fd, "target");
+    const r = await importBacklinks(text, target, s(fd, "tool") || "Pasted list").catch(linksTableHint);
+    return `Imported ${r.found} backlink(s) from ${r.domains} site(s) for ${domainOf(target)}: ${r.added} new, ${r.updated} updated.`;
+  });
+}
+
+export async function saveCompetitorsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser(["admin", "approver"]);
+    const list = await saveCompetitors(s(fd, "competitors").split(/[\n,]+/));
+    return list.length ? `Saved ${list.length} competitor(s): ${list.join(", ")}.` : "No competitors saved. Add their website addresses, one per line.";
+  });
+}
+
+export async function addLinkTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const dir = DIRECTORIES.find((d) => d.id === s(fd, "directory"));
+    const type = (s(fd, "type") || (dir ? "directory" : "other")) as LinkTaskType;
+    if (!(type in TASK_TYPES)) throw new Error("Choose a link type.");
+    const t = await addTask(
+      {
+        type,
+        site: dir?.name ?? s(fd, "site"),
+        site_url: dir?.url ?? (s(fd, "site_url") || undefined),
+        page_url: s(fd, "page_url") || undefined,
+        target_url: s(fd, "target_url") || undefined,
+        notes: s(fd, "notes") || dir?.note,
+        directory_id: dir?.id,
+      },
+      user.name,
+    ).catch(linksTableHint);
+    return t.status === "live" ? `Added: ${t.site}. ${t.check_note ?? ""}` : `Added to the tracker: ${t.site}.${t.check_note ? ` ${t.check_note}` : ""}`;
+  });
+}
+
+export async function updateLinkTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    const user = await requireUser();
+    const status = s(fd, "status") as LinkTaskStatus;
+    const t = await updateTask(
+      s(fd, "id"),
+      {
+        ...(status && status in TASK_STATUSES ? { status } : {}),
+        ...(fd.has("page_url") ? { page_url: s(fd, "page_url") } : {}),
+        ...(fd.has("notes") ? { notes: s(fd, "notes") } : {}),
+      },
+      user.name,
+    );
+    return `Saved: ${t.site} is ${TASK_STATUSES[t.status].toLowerCase()}.${t.check_note && t.last_checked ? ` ${t.check_note}` : ""}`;
+  });
+}
+
+export async function removeLinkTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    await removeTask(s(fd, "id"));
+    return "Removed from the tracker.";
+  });
+}
+
+export async function checkLinksNowAction(_: ActionState): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser();
+    const r = await checkAllTasks().catch(linksTableHint);
+    return r.checked ? `Checked ${r.checked} link(s): ${r.live} live${r.lost ? `, ${r.lost} lost` : ""}.` : "Nothing to check yet: add the page link of a posted item first.";
+  });
+}
+
+export async function writeProfileKitAction(_: ActionState): Promise<ActionState> {
+  return attempt(async () => {
+    await requireUser(["admin", "approver"]);
+    const kit = await writeProfileKit();
+    return `Profile text written (${kit.model}). Copy it into each directory.`;
   });
 }

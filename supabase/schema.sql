@@ -108,6 +108,20 @@ create table if not exists public.analytics (
   data jsonb not null default '{}'::jsonb
 );
 
+-- Backlinks: imported backlink lists (ours and competitors', kind = 'backlink') and the links
+-- the team builds (kind = 'task': directories, profiles, answers, outreach), checked every week.
+create table if not exists public.links (
+  id text primary key,
+  kind text not null,
+  target text not null,
+  status text not null default 'live',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  data jsonb not null default '{}'::jsonb
+);
+create index if not exists links_kind_target_idx on public.links (kind, target);
+create index if not exists links_status_idx on public.links (status, updated_at desc);
+
 -- Lock everything down: no public access, server only.
 alter table public.users enable row level security;
 alter table public.settings enable row level security;
@@ -120,8 +134,9 @@ alter table public.notifications enable row level security;
 alter table public.keywords enable row level security;
 alter table public.leads enable row level security;
 alter table public.analytics enable row level security;
+alter table public.links enable row level security;
 
 revoke all on public.users, public.settings, public.trends, public.posts, public.events, public.crawls, public.cache,
-  public.notifications, public.keywords, public.leads, public.analytics from anon, authenticated;
+  public.notifications, public.keywords, public.leads, public.analytics, public.links from anon, authenticated;
 grant all on public.users, public.settings, public.trends, public.posts, public.events, public.crawls, public.cache,
-  public.notifications, public.keywords, public.leads, public.analytics to service_role;
+  public.notifications, public.keywords, public.leads, public.analytics, public.links to service_role;
